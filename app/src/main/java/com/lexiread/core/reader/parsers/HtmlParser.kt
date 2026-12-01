@@ -3,6 +3,7 @@ package com.lexiread.core.reader.parsers
 import com.lexiread.core.reader.BookParser
 import com.lexiread.core.reader.ChapterParser
 import com.lexiread.core.reader.ParsedBookMetadata
+import com.lexiread.core.util.HtmlStripper
 import com.lexiread.core.util.TextEncoding
 import com.lexiread.domain.model.BookChapter
 import kotlinx.coroutines.Dispatchers
@@ -59,12 +60,18 @@ class HtmlParser : BookParser {
     private fun readDocument(file: File): String =
         file.inputStream().use { TextEncoding.readText(it, MAX_FILE_SIZE_BYTES) }
 
-    /** Drops `head`, `script` and `style`; falls back to the whole document. */
+    /**
+     * Drops `head`, `script` and `style`; falls back to the whole document.
+     *
+     * Only those three blocks are removed — every other tag stays, because
+     * [splitIntoSections] looks for `<h1>`-`<h3>` and [ChapterParser.cleanHtmlText]
+     * needs the markup. [HtmlStripper.dropBlocks] is the linear form of the
+     * three regexes this used to run: `<script[\s\S]*?</script>` rescanned to EOF
+     * from each opener, and this reads up to [MAX_FILE_SIZE_BYTES] of a file the
+     * catalogue controls.
+     */
     internal fun extractBody(raw: String): String {
-        val withoutHead = raw
-            .replace(Regex("<script[\\s\\S]*?</script>", RegexOption.IGNORE_CASE), " ")
-            .replace(Regex("<style[\\s\\S]*?</style>", RegexOption.IGNORE_CASE), " ")
-            .replace(Regex("<head[\\s\\S]*?</head>", RegexOption.IGNORE_CASE), " ")
+        val withoutHead = HtmlStripper.dropBlocks(raw)
 
         val bodyMatch = BODY_REGEX.find(withoutHead)
         return bodyMatch?.groupValues?.getOrNull(1) ?: withoutHead

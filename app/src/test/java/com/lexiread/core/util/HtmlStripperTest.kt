@@ -51,4 +51,53 @@ class HtmlStripperTest {
         // An unterminated `<` ends the scan: nothing after it is emitted.
         assertEquals("", text)
     }
+
+    @Test
+    fun `dropBlocks removes the block and its content but keeps other markup`() {
+        val html = "<html><head><title>t</title></head>" +
+            "<body><h1>Chapter</h1><p>Text</p><script>bad()</script><style>.a{}</style></body></html>"
+
+        val out = HtmlStripper.dropBlocks(html)
+
+        assertFalse("head block must go", out.contains("<title>"))
+        assertFalse("script content must go", out.contains("bad()"))
+        assertFalse("style content must go", out.contains(".a{}"))
+        assertTrue("headings drive the chapter split, they must survive", out.contains("<h1>Chapter</h1>"))
+        assertTrue(out.contains("<body>"))
+        assertTrue(out.contains("<p>Text</p>"))
+    }
+
+    /**
+     * The regex form (`<script[\s\S]*?</script>`) rescanned to EOF from every
+     * opener when no closer existed, so this input was Θ(n²) — minutes of
+     * blocked CPU on a 20 MB HTML book. `HtmlParser.extractBody` is fed exactly
+     * this kind of catalogue-controlled input, so the scanner has to stay linear.
+     */
+    @Test
+    fun `dropBlocks stays linear on many unterminated block openers`() {
+        val html = "<script>".repeat(200_000)
+        // Untimed warm-up: the first call pays class init and the JIT.
+        HtmlStripper.dropBlocks("<script>x</script>")
+
+        val started = System.nanoTime()
+        val out = HtmlStripper.dropBlocks(html)
+        val elapsedMs = (System.nanoTime() - started) / 1_000_000
+
+        // An unterminated block is kept verbatim, matching the regexes.
+        assertEquals(html.length, out.length)
+        assertTrue(
+            "dropBlocks must not be quadratic, took ${elapsedMs}ms for ${html.length} chars",
+            elapsedMs < 10_000
+        )
+    }
+
+    @Test
+    fun `dropBlocks keeps an unterminated block instead of eating the document`() {
+        val html = "<body><p>before</p><script>no closer<p>after</p></body>"
+
+        val out = HtmlStripper.dropBlocks(html)
+
+        // No `</script>`: the regexes did not match either, so nothing is removed.
+        assertEquals(html, out)
+    }
 }

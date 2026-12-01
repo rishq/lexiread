@@ -79,6 +79,68 @@ object HtmlStripper {
         return raw.substring(start, end).lowercase()
     }
 
+    /**
+     * Removes `script`/`style`/`head` blocks *with their content*, leaving every
+     * other tag intact.
+     *
+     * [stripTags] cannot be used for this: callers such as
+     * `HtmlParser.extractBody` have to keep `<h1>`/`<p>`/`<body>` so the chapter
+     * splitter that runs next still sees the structure.
+     *
+     * The regex this replaces — `<script[\s\S]*?</script>` and two siblings —
+     * rescanned to the end of the document from **every** opener when the closer
+     * was absent, so a document that is nothing but `<script` with no
+     * `</script>` cost O(n²). These callers read up to 20 MB of a file the
+     * catalogue controls, which turns that into minutes of blocked CPU. This
+     * walks the string once.
+     *
+     * A block whose closer never appears is left in place, which is what the
+     * regexes did (no match means no removal) — dropping the tail instead would
+     * turn a merely malformed document into an unreadable one.
+     */
+    fun dropBlocks(html: String, blocks: Set<String> = DROP_BLOCKS): String {
+        val length = html.length
+        val out = StringBuilder(length)
+        // Block names already proven to have no closer anywhere ahead. Without
+        // this, every `<script>` opener in a document that never closes one
+        // would rescan the whole tail — the exact quadratic the regexes had.
+        val noCloser = mutableSetOf<String>()
+        var copied = 0
+        var i = 0
+        while (i < length) {
+            if (html[i] != '<') {
+                i++
+                continue
+            }
+
+            var j = i + 1
+            while (j < length && html[j] != '>') j++
+            if (j >= length) break
+
+            val raw = html.substring(i + 1, j)
+            val name = tagName(raw)
+            if (!raw.startsWith("/") && name in blocks && name !in noCloser) {
+                val close = indexOfIgnoreCase(html, "</$name", j + 1)
+                if (close < 0) {
+                    // Unterminated: keep the block, resume after its opener.
+                    noCloser.add(name)
+                    i = j + 1
+                    continue
+                }
+                out.append(html, copied, i)
+                var k = close + 1
+                while (k < length && html[k] != '>') k++
+                i = if (k < length) k + 1 else length
+                copied = i
+                continue
+            }
+
+            i = j + 1
+        }
+        out.append(html, copied, length)
+        return out.toString()
+    }
+
     private fun indexOfIgnoreCase(haystack: String, needle: String, from: Int): Int {
         val limit = haystack.length - needle.length
         var i = from

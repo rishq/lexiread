@@ -1,6 +1,7 @@
 package com.lexiread.core.reader
 
 import android.text.Html
+import com.lexiread.core.util.HtmlStripper
 import com.lexiread.domain.model.BookChapter
 
 object ChapterParser {
@@ -16,10 +17,18 @@ object ChapterParser {
         return cleanParagraphs(text)
     }
 
+    /**
+     * Fallback for when [android.text.Html.fromHtml] throws.
+     *
+     * Tag removal goes through [HtmlStripper] so the pass is linear. The regexes
+     * this used to run (`<style[\s\S]*?</style>`, `<script[\s\S]*?</script>`,
+     * `<[^>]*>`) each rescanned to EOF from every opener on malformed input, and
+     * the input here is up to 15 MB of a chapter out of an untrusted archive —
+     * a document of nothing but `<script` with no closer blocked the thread for
+     * minutes instead of failing.
+     */
     private fun stripTags(raw: String): String {
-        return raw.replace(Regex("<style[\\s\\S]*?</style>", RegexOption.IGNORE_CASE), "")
-            .replace(Regex("<script[\\s\\S]*?</script>", RegexOption.IGNORE_CASE), "")
-            .replace(Regex("<[^>]*>"), " ")
+        return HtmlStripper.stripTags(raw, tagReplacement = " ")
             .replace("&nbsp;", " ")
             .replace("&amp;", "&")
             .replace("&lt;", "<")
