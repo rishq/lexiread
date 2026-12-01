@@ -110,10 +110,18 @@ android {
 
   buildTypes {
     release {
+      optimization { enable = true }
       isCrunchPngs = false
-      isMinifyEnabled = true
-      isShrinkResources = true
-      proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+      // The AGP 9 migration dropped `getDefaultProguardFile("proguard-android-optimize.txt")`,
+      // leaving R8 with only the 17 lines in proguard-rules.pro. That default file
+      // carries the rules the app does not restate — enum valueOf/values keeps,
+      // annotation retention, native-method names — and losing them is exactly the
+      // R8-only regression class that no PR job catches here (the release job runs
+      // on tags only). Restored deliberately.
+      proguardFiles(
+        getDefaultProguardFile("proguard-android-optimize.txt"),
+        "proguard-rules.pro"
+      )
       signingConfig = if (hasReleaseKeystore) {
         signingConfigs.getByName("release")
       } else {
