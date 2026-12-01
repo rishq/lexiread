@@ -104,24 +104,42 @@ fun ChallengeWebViewDialog(
                             settings.domStorageEnabled = true
                             settings.allowFileAccess = false
                             settings.allowContentAccess = false
-                            settings.safeBrowsingEnabled = true
+                            // Safe Browsing is on by default from API 26 and the
+                            // setter does not exist below it: `setSafeBrowsingEnabled`
+                            // is a `NoSuchMethodError` on API 24-25 (minSdk is 24),
+                            // which crashed this dialog on Android 7.x. Setting it
+                            // to its default was a no-op, so it is simply not called.
                             CookieManager.getInstance().setAcceptCookie(true)
                             CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                             webViewClient = object : WebViewClient() {
                                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                                    // Sub-frames are never ours to police: a browser
+                                    // check renders Turnstile in an iframe, and
+                                    // cancelling those navigations is what breaks
+                                    // the check.
+                                    if (!request.isForMainFrame) return false
+
                                     val scheme = request.url?.scheme?.lowercase()
-                                    // Block non-web schemes only (intent:, javascript:, etc).
-                                    // Login / Turnstile often hop hosts — blocking
-                                    // cross-host https breaks login and looks like refresh.
-                                    // Surface the hop so a phishing redirect is visible.
+                                    // Block non-web schemes (intent:, javascript:, …).
+                                    if (scheme != "http" && scheme != "https") return true
+
                                     val targetHost = request.url?.host?.lowercase()
-                                    if (scheme == "http" || scheme == "https") {
-                                        if (targetHost != null && initialHost != null && targetHost != initialHost) {
-                                            status = "On $targetHost — verify address, then Continue."
-                                        }
-                                        return false
+                                    // This WebView holds the source's session cookies
+                                    // and the dialog invites the user to log in, so an
+                                    // unrestricted hop turns any redirect on the page
+                                    // into a credential-phishing surface. Only the
+                                    // source's own site and the challenge providers may
+                                    // be loaded here; anything else is refused and the
+                                    // "Open in browser" button stays available.
+                                    if (!isTrustedNavigation(targetHost, initialHost)) {
+                                        status = "Blocked a jump to $targetHost. " +
+                                            "Use “Open in browser” if you trust it."
+                                        return true
                                     }
-                                    return true
+                                    if (targetHost != null && initialHost != null && targetHost != initialHost) {
+                                        status = "On $targetHost — verify address, then Continue."
+                                    }
+                                    return false
                                 }
                                 override fun onPageFinished(view: WebView, finishedUrl: String) {
                                     if (fired) return
@@ -217,6 +235,63 @@ internal fun isChallengePage(title: String, marker: String): Boolean =
         title.contains("Checking your browser", ignoreCase = true) ||
         title.contains("Attention Required", ignoreCase = true) ||
         title.contains("DDoS-Guard", ignoreCase = true)
+
+/**
+ * Whether the browser-check WebView may navigate to [targetHost].
+ *
+ * The dialog exists to carry the user's session for a source that sits behind a
+ * browser check, and its own text tells the user to log in if asked. Allowing
+ * every `https` hop therefore made any redirect on that page — or a compromised
+ * mirror — a place to harvest the credentials the user was just invited to type.
+ *
+ * Trusted, in order:
+ * - the host the check was opened on;
+ * - its registrable parent, so `www.` / login subdomains of the same site work;
+ * - the challenge providers themselves (Cloudflare, DDoS-Guard), which the check
+ *   hops to legitimately.
+ *
+ * Anything else is refused, and the dialog keeps "Open in browser" for the cases
+ * this list does not cover (a third-party identity provider, for instance).
+ * [initialHost] null means the check URL had no host at all; there is nothing to
+ * compare against then, so the previous permissive behaviour is kept rather than
+ * dead-ending the dialog.
+ */
+internal fun isTrustedNavigation(targetHost: String?, initialHost: String?): Boolean {
+    if (targetHost.isNullOrBlank()) return false
+    if (initialHost.isNullOrBlank()) return true
+    if (targetHost == initialHost) return true
+
+    val targetSite = registrableParent(targetHost)
+    val initialSite = registrableParent(initialHost)
+    if (targetSite != null && targetSite == initialSite) return true
+
+    return TRUSTED_CHALLENGE_HOSTS.any { targetHost == it || targetHost.endsWith(".$it") }
+}
+
+/**
+ * Last two labels of a host, or the host itself when it has fewer.
+ *
+ * Deliberately not a public-suffix lookup: this only ever *widens* trust within
+ * the site the check was opened on, and every source host here (`zlib.bz`,
+ * `annas-archive.gl`, `z-library.ec`) is a two-label name, so a multi-part
+ * suffix such as `co.uk` cannot be the comparison base.
+ */
+private fun registrableParent(host: String): String? {
+    val labels = host.trimEnd('.').split('.').filter { it.isNotBlank() }
+    return when {
+        labels.size >= 2 -> labels.takeLast(2).joinToString(".")
+        labels.size == 1 -> labels.single()
+        else -> null
+    }
+}
+
+/** Hosts that a browser check legitimately navigates to. */
+private val TRUSTED_CHALLENGE_HOSTS = setOf(
+    "cloudflare.com",
+    "challenges.cloudflare.com",
+    "ddos-guard.net",
+    "ddos-guard.com"
+)
 
 /** Cloudflare's clearance cookie. */
 private const val CLEARANCE_COOKIE = "cf_clearance"

@@ -31,4 +31,45 @@ class ChallengeWebViewDialogTest {
         assertFalse(isChallengePage("Search: dickens - Anna's Archive", ""))
         assertFalse(isChallengePage("", ""))
     }
+
+    // --- navigation allow-list -------------------------------------------
+    //
+    // The dialog holds the source's session cookies and tells the user to log in
+    // if asked, so an unrestricted hop is a credential-phishing surface.
+
+    @Test
+    fun `the check's own host and its subdomains are allowed`() {
+        assertTrue(isTrustedNavigation("annas-archive.gl", "annas-archive.gl"))
+        assertTrue(isTrustedNavigation("www.annas-archive.gl", "annas-archive.gl"))
+        assertTrue(isTrustedNavigation("login.zlib.bz", "zlib.bz"))
+    }
+
+    @Test
+    fun `the challenge providers are allowed`() {
+        assertTrue(isTrustedNavigation("challenges.cloudflare.com", "zlib.bz"))
+        assertTrue(isTrustedNavigation("cloudflare.com", "zlib.bz"))
+        assertTrue(isTrustedNavigation("ddos-guard.net", "annas-archive.gl"))
+    }
+
+    @Test
+    fun `an unrelated host is refused`() {
+        assertFalse(isTrustedNavigation("evil.example", "annas-archive.gl"))
+        // The lookalike case: a suffix match on the label boundary, not on the
+        // string, so this must not be treated as a subdomain of the source.
+        assertFalse(isTrustedNavigation("annas-archive.gl.evil.example", "annas-archive.gl"))
+        assertFalse(isTrustedNavigation("zlib.bz.phish.example", "zlib.bz"))
+    }
+
+    @Test
+    fun `a missing target host is refused`() {
+        assertFalse(isTrustedNavigation(null, "annas-archive.gl"))
+        assertFalse(isTrustedNavigation("", "annas-archive.gl"))
+    }
+
+    @Test
+    fun `an unknown initial host does not dead-end the dialog`() {
+        // The check URL had no parseable host: there is nothing to compare
+        // against, so the previous permissive behaviour is kept.
+        assertTrue(isTrustedNavigation("anything.example", null))
+    }
 }
