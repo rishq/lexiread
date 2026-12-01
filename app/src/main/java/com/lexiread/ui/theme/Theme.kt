@@ -1,11 +1,16 @@
 ﻿package com.lexiread.ui.theme
 
+import android.app.Activity
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
 import com.lexiread.domain.model.ReaderThemeOption
 
 private val DarkColorScheme = darkColorScheme(
@@ -79,6 +84,25 @@ fun LexiReadTheme(
         ReaderThemeOption.DARK -> DarkColorScheme
         ReaderThemeOption.SEPIA -> SepiaColorScheme
         null -> if (darkTheme) DarkColorScheme else LightColorScheme
+    }
+
+    // System bar icon colour has to follow the theme that is actually drawn, not
+    // the system one. `enableEdgeToEdge()` decides once, in onCreate, from the
+    // system `uiMode` — but this app lets the user pick LIGHT / SEPIA / DARK
+    // independently of the system theme. With the system in dark mode and the
+    // app on SEPIA, the icons stayed light on a cream background and disappeared.
+    //
+    // The luminance of the drawn background is the honest input here: it maps
+    // SEPIA to dark icons without needing to special-case the enum.
+    val view = LocalView.current
+    if (!view.isInEditMode) {
+        SideEffect {
+            val window = (view.context as? Activity)?.window ?: return@SideEffect
+            val controller = WindowCompat.getInsetsController(window, view)
+            val useDarkIcons = colorScheme.background.luminance() > 0.5f
+            controller.isAppearanceLightStatusBars = useDarkIcons
+            controller.isAppearanceLightNavigationBars = useDarkIcons
+        }
     }
 
     MaterialTheme(

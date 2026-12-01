@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -60,6 +61,13 @@ fun SettingsScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
+            // Must sit before `verticalScroll`: the padding then shrinks the
+            // scrollable viewport, so a field near the bottom can still be
+            // scrolled into view above the keyboard. After the scroll it would
+            // only add dead space and the IME would keep covering the field.
+            // The outer Scaffold's contentWindowInsets does not include the IME,
+            // so this cannot double-pad.
+            .imePadding()
             .verticalScroll(rememberScrollState())
             .padding(20.dp)
             .testTag("settings_screen")

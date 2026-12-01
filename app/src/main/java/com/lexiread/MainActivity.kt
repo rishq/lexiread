@@ -4,8 +4,11 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeContent
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -50,6 +53,12 @@ class MainActivity : ComponentActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     enableEdgeToEdge()
+    // enableEdgeToEdge() turns nav-bar contrast enforcement ON, which makes the
+    // system paint a translucent scrim over the three-button navigation bar and
+    // breaks the NavigationBar surface extending to the bottom edge.
+    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+      window.isNavigationBarContrastEnforced = false
+    }
     container = (application as LexiReadApp).container
 
     setContent {
@@ -103,6 +112,13 @@ fun LexiReadApp(container: AppContainer, onSetVolumeKeyListener: (((Int) -> Bool
 
   Scaffold(
     modifier = Modifier.fillMaxSize(),
+    // Default `systemBars` covers status + navigation + caption bars but NOT the
+    // display cutout, so in landscape on a notched device the page text ran under
+    // the notch. `safeContent` is exactly systemBars + displayCutout.
+    //
+    // Deliberately not `safeDrawing`: that also folds the IME into innerPadding,
+    // which would make SettingsScreen's `imePadding()` double-count the keyboard.
+    contentWindowInsets = WindowInsets.safeContent,
     bottomBar = {
       if (showBottomBar) {
         NavigationBar {
@@ -142,7 +158,14 @@ fun LexiReadApp(container: AppContainer, onSetVolumeKeyListener: (((Int) -> Bool
     NavHost(
       navController = navController,
       startDestination = Screen.Home.route,
-      modifier = Modifier.padding(innerPadding)
+      // `padding` alone only moves the content: it does not tell the descendants
+      // that the insets are already handled. BookDetailsScreen builds its own
+      // Scaffold with a TopAppBar, and that nested Scaffold then applied the
+      // status-bar inset a second time — a visible empty band above its app bar.
+      // Consuming the insets makes the nested Scaffold see zero remaining inset.
+      modifier = Modifier
+        .padding(innerPadding)
+        .consumeWindowInsets(innerPadding)
     ) {
       composable(Screen.Home.route) {
         val homeViewModel: HomeViewModel = viewModel(

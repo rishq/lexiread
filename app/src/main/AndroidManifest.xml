@@ -37,9 +37,16 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.MyApplication">
         <!-- N-6: the activity label duplicated the application label (RedundantLabel). -->
+        <!--
+          adjustResize is required alongside enableEdgeToEdge: without it the
+          window does not shrink when the keyboard opens, so the IME simply
+          covers the content. SettingsScreen hosts the API-key and host fields in
+          a scrolling column, and those were unreachable while typing.
+        -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
+            android:windowSoftInputMode="adjustResize"
             android:theme="@style/Theme.MyApplication">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
