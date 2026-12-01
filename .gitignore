@@ -25,3 +25,8 @@ CODE_REVIEW_FINAL.md
 .kilo/
 # Contains a live API key — never commit. Rotate the key if it ever was.
 opencode.json
+# Tool scratch space. `tmp/android-skills` is a clone of android/skills that
+# carries its own .git — committing it would embed a repository inside this one.
+/tmp/
+# Scanner output (recon, payloads, triage) — regenerated, never source.
+.bug-hunter/
