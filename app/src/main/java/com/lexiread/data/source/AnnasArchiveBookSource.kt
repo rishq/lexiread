@@ -330,11 +330,23 @@ class AnnasArchiveBookSource(
 
     /**
      * The download URL, checked against the allow-list that
-     * [UrlValidator.TRUSTED_DOWNLOAD_HOSTS] declares for this source. The mirror
-     * page is remote markup, so a link in it is a claim, not an instruction.
+     * [UrlValidator.TRUSTED_DOWNLOAD_HOSTS] declares for this source.
+     *
+     * The host in use right now is trusted too: without it, overriding the host
+     * in Settings (the documented answer to a domain rotation) fixed search and
+     * covers but made every download fail closed with "host is not in the
+     * allowed list" — the one thing the override was added for. The extra set is
+     * [AnnasArchiveConfig.DISCOVERED_HOSTS], which only ever holds hosts the
+     * source has actually fetched from, plus [AnnasArchiveConfig.allowedDownloadHosts].
+     *
+     * The mirror page is remote markup, so a link in it is a claim, not an
+     * instruction: it is still checked, never trusted.
      */
     private fun trustedDownloadUrl(url: String): String =
-        UrlValidator.requireTrustedDownloadUrl(url.forceHttps())
+        UrlValidator.requireTrustedDownloadUrl(
+            url.forceHttps(),
+            config.allowedDownloadHosts + AnnasArchiveConfig.DISCOVERED_HOSTS
+        )
 
     private fun requireValidDownload(file: File, kind: FormatKind, title: String, url: String) {
         val head = runCatching {
@@ -916,6 +928,19 @@ data class AnnasArchiveConfig(
         internal fun rememberDiscoveredHost(host: String) {
             discoveredHosts = discoveredHosts + host
         }
+
+        /**
+         * Hosts this source has actually fetched a page from: the user's
+         * override, or a compiled-in host that answered.
+         *
+         * Trusted for **downloads** as well as covers. The override exists
+         * because the domains rotate every few months, so a host the user
+         * nominated (or one that demonstrably answered) is the only way a book
+         * can be fetched after a rotation — `UrlValidator`'s compiled-in list is
+         * a snapshot that rots. Host matching stays exact (no suffix match), so
+         * this cannot be widened by a lookalike domain.
+         */
+        val DISCOVERED_HOSTS: Set<String> get() = discoveredHosts
 
         /** Hosts Anna's Archive covers may be served from. */
         val COVER_HOSTS: Set<String> get() = UrlValidator.ANNAS_ARCHIVE_HOSTS + discoveredHosts
