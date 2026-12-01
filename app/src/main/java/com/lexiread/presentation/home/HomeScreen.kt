@@ -112,7 +112,11 @@ fun HomeScreen(
                     contentPadding = PaddingValues(horizontal = 20.dp),
                     horizontalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
-                    items(state.recentBooks, key = { it.id }) { book ->
+                    items(
+                        state.recentBooks,
+                        key = { it.id },
+                        contentType = { "recent_book" }
+                    ) { book ->
                         BookCardCompact(
                             book = book,
                             onBookClick = { onBookClick(book.id) },
@@ -135,7 +139,14 @@ fun HomeScreen(
             }
         }
 
-        items(state.recommendedBooks, key = { it.id }) { book ->
+        // This LazyColumn is heterogeneous — header, hero card, section titles,
+        // a nested LazyRow and these rows — so the content types have to be
+        // distinct or Compose cannot reuse a slot for the same kind of item.
+        items(
+            state.recommendedBooks,
+            key = { it.id },
+            contentType = { "recommended_book" }
+        ) { book ->
             BookListItem(
                 book = book,
                 onBookClick = { onBookClick(book.id) },

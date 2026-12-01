@@ -209,7 +209,11 @@ fun LibraryScreen(
                     contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    items(state.books, key = { it.id }) { book ->
+                    items(
+                        state.books,
+                        key = { it.id },
+                        contentType = { "library_book" }
+                    ) { book ->
                         LibraryBookCard(
                             book = book,
                             modifier = Modifier.animateItem(

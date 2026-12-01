@@ -28,6 +28,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.FormatListNumbered
 import androidx.compose.material.icons.filled.Settings
@@ -49,7 +50,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -62,10 +63,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalTextToolbar
 import androidx.compose.ui.platform.TextToolbar
 import androidx.compose.ui.platform.TextToolbarStatus
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.buildAnnotatedString
@@ -91,6 +94,7 @@ fun ReaderScreen(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val settings = uiState.readerSettings
+    val clipboard = LocalClipboardManager.current
 
     // Reader colors based on active theme
     val (backgroundColor, textColor) = when (settings.theme) {
@@ -265,8 +269,22 @@ fun ReaderScreen(
                     }
 
                     // A new page must never inherit the previous selection bar.
-                    LaunchedEffect(pageChapterIndex, pageIndex) {
-                        viewModel.dismissHighlightBar()
+                    //
+                    // `dismissHighlightBar()` does not suspend, so `LaunchedEffect`
+                    // here allocated a coroutine, dispatched it, and tore it down
+                    // again on every single page turn — the one thing a reader does
+                    // most. This Compose version (BOM 2024.09) has no keyed
+                    // `SideEffect`, so the key comparison lives in a remembered
+                    // holder and the call runs in the apply phase instead.
+                    val lastDismissedPage = remember { IntArray(2) { -1 } }
+                    SideEffect {
+                        if (lastDismissedPage[0] != pageChapterIndex ||
+                            lastDismissedPage[1] != pageIndex
+                        ) {
+                            lastDismissedPage[0] = pageChapterIndex
+                            lastDismissedPage[1] = pageIndex
+                            viewModel.dismissHighlightBar()
+                        }
                     }
 
                     val textStyle = MaterialTheme.typography.bodyLarge.copy(
@@ -352,6 +370,13 @@ fun ReaderScreen(
                                 canDelete = bar.existingHighlightId != null,
                                 onColorClick = { colorKey ->
                                     viewModel.applyHighlight(colorKey)
+                                    pageSelection = TextRange.Zero
+                                },
+                                onCopyClick = {
+                                    clipboard.setText(
+                                        AnnotatedString(bar.selectedText.trim())
+                                    )
+                                    viewModel.dismissHighlightBar()
                                     pageSelection = TextRange.Zero
                                 },
                                 onDeleteClick = {
@@ -579,7 +604,7 @@ internal fun CloudConsentDialog(
     )
 }
 
-/** Suppresses the system copy toolbar — the highlight bar replaces it. */
+/** Suppresses the system copy toolbar — the selection bar carries copy/highlight actions. */
 private object NoOpTextToolbar : TextToolbar {
     override val status: TextToolbarStatus = TextToolbarStatus.Hidden
     override fun showMenu(
@@ -647,14 +672,16 @@ private fun resolveTappedWord(
 }
 
 /**
- * Compact highlight action bar: four color dots apply immediately, the trash
- * icon deletes an existing highlight, X closes without changes.
+ * Compact selection action bar: four color dots apply a highlight immediately,
+ * the copy icon puts the selection on the clipboard, the trash icon deletes an
+ * existing highlight, X closes without changes.
  */
 @Composable
 private fun HighlightBar(
     selectedText: String,
     canDelete: Boolean,
     onColorClick: (String) -> Unit,
+    onCopyClick: () -> Unit,
     onDeleteClick: () -> Unit,
     onCloseClick: () -> Unit
 ) {
@@ -668,7 +695,7 @@ private fun HighlightBar(
         Row(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Text(
                 text = selectedText.trim().replace(Regex("\\s+"), " "),
@@ -684,6 +711,12 @@ private fun HighlightBar(
                         .clip(androidx.compose.foundation.shape.CircleShape)
                         .background(HighlightColors.color(key))
                         .clickable { onColorClick(key) }
+                )
+            }
+            IconButton(onClick = onCopyClick, modifier = Modifier.size(32.dp)) {
+                Icon(
+                    imageVector = Icons.Filled.ContentCopy,
+                    contentDescription = "Копировать"
                 )
             }
             if (canDelete) {
@@ -733,7 +766,16 @@ private fun TableOfContentsSheet(
                     .fillMaxWidth()
                     .height(350.dp)
             ) {
-                itemsIndexed(visibleChapters) { _, chapter ->
+                // Keyed by chapter.index, not by position: the list is a padded
+                // window, so positions shift when a chapter above is loaded.
+                // `index` is an Int (Bundle-saveable) and unique — every position
+                // holds either the real chapter with index == position or a
+                // blank placeholder that is filtered out above.
+                itemsIndexed(
+                    visibleChapters,
+                    key = { _, chapter -> chapter.index },
+                    contentType = { _, _ -> "toc_chapter" }
+                ) { _, chapter ->
                     // P1-3: resolve by chapter.index, not list position — the
                     // lazy window pads placeholders whose positions != indices.
                     val chapterIdx = chapter.index
@@ -976,7 +1018,14 @@ private fun BookmarksSheet(
                         .fillMaxWidth()
                         .height(280.dp)
                 ) {
-                    itemsIndexed(bookmarks) { _, bookmark ->
+                    // Deleting a bookmark shifts every later row, so without a
+                    // key each one would be rebuilt from its neighbour's slot
+                    // (and lose its ripple/interaction state).
+                    itemsIndexed(
+                        bookmarks,
+                        key = { _, bookmark -> bookmark.id },
+                        contentType = { _, _ -> "bookmark" }
+                    ) { _, bookmark ->
                         Card(
                             onClick = { onBookmarkSelected(bookmark.scrollOffset) },
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),

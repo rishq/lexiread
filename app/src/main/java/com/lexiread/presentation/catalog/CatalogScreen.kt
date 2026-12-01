@@ -297,7 +297,9 @@ private fun CatalogList(
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        items(books, key = { it.id }) { book ->
+        // contentType: the list mixes a book row with the trailing loading box,
+        // so slots can only be reused across items of the same kind.
+        items(books, key = { it.id }, contentType = { "catalog_book" }) { book ->
             CatalogBookCard(
                 book = book,
                 isOpening = book.id == openingBookId,
