@@ -130,7 +130,15 @@ class BookImporter(
                 emptyList()
             }
 
-            if (chapters.isEmpty()) {
+            // A blank chapter is not a chapter. Persisting one costs a row that
+            // paginates into zero pages, and — worse — shifts every chapterIndex
+            // after it, so highlights and reading progress saved against the
+            // file-derived numbering no longer line up with the DB rows.
+            // `getChaptersForBook` filters blanks when it reads, so the two
+            // numbering schemes only agree if nothing blank is ever stored.
+            val readableChapters = chapters.filter { it.content.isNotBlank() }
+
+            if (readableChapters.isEmpty()) {
                 cleanupFailedImport(destination)
                 return@withContext Result.failure(
                     IllegalStateException(
@@ -143,7 +151,7 @@ class BookImporter(
             // P2-3: cap BEFORE persist so the full list becomes GC-eligible
             // immediately — parseChapters() still returns everything, but we
             // never hold two full copies (raw + entities) at once.
-            val cappedChapters = chapters.take(MAX_CHAPTERS).map { ch ->
+            val cappedChapters = readableChapters.take(MAX_CHAPTERS).map { ch ->
                 if (ch.content.length.toLong() > MAX_CHAPTER_BYTES) {
                     ch.copy(content = ch.content.take(MAX_CHAPTER_BYTES.toInt()))
                 } else ch
