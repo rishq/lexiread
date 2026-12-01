@@ -429,16 +429,33 @@ object RetrofitClient {
 
         @Synchronized
         override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
-            val kept = (store[url.host].orEmpty() + cookies)
-                .distinctBy { it.name }
-                .toMutableList()
-            store[url.host] = kept
+            store[url.host] = mergeCookies(store[url.host].orEmpty(), cookies).toMutableList()
         }
 
         @Synchronized
         override fun loadForRequest(url: HttpUrl): List<Cookie> =
             store[url.host].orEmpty().filter { it.matches(url) }
     }
+
+    /**
+     * Merges freshly received cookies over the ones already stored.
+     *
+     * **The fresh value has to win.** The previous form was
+     * `(stored + fresh).distinctBy { it.name }`, and `distinctBy` keeps the
+     * *first* occurrence — so every `Set-Cookie` that refreshed a name already
+     * in the jar was silently dropped and the stale value lived until the
+     * process died. That broke the one flow this jar exists for: after the user
+     * re-passes a browser check, [syncWebViewCookies] hands over a new
+     * `cf_clearance`/`ddg_last_challenge`, the old (expired) one won, the retry
+     * got 503 again, and the dialog reopened in a loop. A rotated session cookie
+     * froze the same way.
+     *
+     * Identity is `(name, path)`, not `name` alone: a server may legitimately
+     * hold the same cookie name at `/` and at `/search`, and collapsing them
+     * lost whichever path was written second.
+     */
+    internal fun mergeCookies(stored: List<Cookie>, fresh: List<Cookie>): List<Cookie> =
+        (fresh + stored).distinctBy { it.name to it.path }
 
     /**
      * Copies cookies a WebView earned (e.g. after passing a browser
