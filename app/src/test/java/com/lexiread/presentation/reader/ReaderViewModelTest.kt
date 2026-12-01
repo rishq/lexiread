@@ -23,9 +23,11 @@ import com.lexiread.domain.repository.TranslationRepository
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
@@ -157,8 +159,17 @@ class ReaderViewModelTest {
             peakFetches.updateAndGet { prev -> maxOf(prev, active) }
             try {
                 fetchGate?.await()
-                // Only a fetch whose job survived cancellation reaches here.
-                completedFetches.incrementAndGet()
+                // Only a fetch whose job survived cancellation counts.
+                //
+                // `await()` on an already-completed deferred returns without
+                // suspending, so a load cancelled a moment earlier can slip past
+                // the gate and increment before it next checks for cancellation.
+                // Asking the job itself is synchronous and therefore immune to
+                // that ordering: `cancel()` flips `isActive` immediately, whether
+                // or not the exception has been delivered yet. Without this the
+                // assertion depended on how quickly the IO dispatcher finished
+                // `getChapterCount`, and it failed only under full-suite load.
+                if (currentCoroutineContext().isActive) completedFetches.incrementAndGet()
             } finally {
                 activeFetches.decrementAndGet()
             }
