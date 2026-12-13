@@ -424,17 +424,28 @@ object RetrofitClient {
      * (real browser engine), then [syncWebViewCookies] copies the resulting
      * cookies here so later downloads ride the cleared session.
      */
-    private val appCookieJar = object : CookieJar {
+    private val appCookieJar = CatalogCookieJar()
+
+    internal class CatalogCookieJar(
+        private val nowMillis: () -> Long = System::currentTimeMillis
+    ) : CookieJar {
         private val store = mutableMapOf<String, MutableList<Cookie>>()
 
         @Synchronized
         override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
-            store[url.host] = mergeCookies(store[url.host].orEmpty(), cookies).toMutableList()
+            val merged = mergeCookies(store[url.host].orEmpty(), cookies, nowMillis())
+            if (merged.isEmpty()) store.remove(url.host)
+            else store[url.host] = merged.toMutableList()
         }
 
         @Synchronized
-        override fun loadForRequest(url: HttpUrl): List<Cookie> =
-            store[url.host].orEmpty().filter { it.matches(url) }
+        override fun loadForRequest(url: HttpUrl): List<Cookie> {
+            val cookies = store[url.host] ?: return emptyList()
+            val now = nowMillis()
+            cookies.removeAll { it.expiresAt <= now }
+            if (cookies.isEmpty()) store.remove(url.host)
+            return cookies.filter { it.matches(url) }
+        }
     }
 
     /**
@@ -454,8 +465,13 @@ object RetrofitClient {
      * hold the same cookie name at `/` and at `/search`, and collapsing them
      * lost whichever path was written second.
      */
-    internal fun mergeCookies(stored: List<Cookie>, fresh: List<Cookie>): List<Cookie> =
-        (fresh + stored).distinctBy { it.name to it.path }
+    internal fun mergeCookies(
+        stored: List<Cookie>,
+        fresh: List<Cookie>,
+        nowMillis: Long = System.currentTimeMillis()
+    ): List<Cookie> =
+        // Apply replacements before expiry so a deletion also removes the old value.
+        (fresh + stored).distinctBy { it.name to it.path }.filter { it.expiresAt > nowMillis }
 
     /**
      * Copies cookies a WebView earned (e.g. after passing a browser

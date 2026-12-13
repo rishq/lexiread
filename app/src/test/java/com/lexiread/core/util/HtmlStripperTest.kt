@@ -53,6 +53,34 @@ class HtmlStripperTest {
     }
 
     @Test
+    fun `both scanners require a complete end tag and accept mixed case and whitespace`() {
+        val html = "start<script>let x = '</scripture>'; hide()</ScRiPt \t>end"
+
+        assertEquals("startend", HtmlStripper.dropBlocks(html))
+        assertEquals("start\nend", HtmlStripper.stripTags(html))
+        val truncated = "start<script>keep</script"
+        assertEquals(truncated, HtmlStripper.dropBlocks(truncated))
+    }
+
+    @Test
+    fun `a body string in a script does not end an explicitly closed head`() {
+        val body = "<body><p>Text</p></body>"
+        val html = "<head><script>let template = '<body>';</script></head>" + body
+
+        assertEquals(body, HtmlStripper.dropBlocks(html))
+        assertEquals("Text", HtmlStripper.stripTags(html).trim())
+    }
+
+    @Test
+    fun `an implicit head end keeps the body and its header in both scanners`() {
+        val body = "<body><header>One</header><p>Text</p></body>"
+        val html = "<head><title>Book</title>" + body
+
+        assertEquals(body, HtmlStripper.dropBlocks(html))
+        assertEquals(HtmlStripper.stripTags(body).trim(), HtmlStripper.stripTags(html).trim())
+    }
+
+    @Test
     fun `dropBlocks removes the block and its content but keeps other markup`() {
         val html = "<html><head><title>t</title></head>" +
             "<body><h1>Chapter</h1><p>Text</p><script>bad()</script><style>.a{}</style></body></html>"

@@ -27,6 +27,7 @@ object HtmlStripper {
     fun stripTags(html: String, tagReplacement: String = ""): String {
         val length = html.length
         val out = StringBuilder(length)
+        val blocks = BlockScanner(html)
         var i = 0
         while (i < length) {
             val c = html[i]
@@ -47,15 +48,9 @@ object HtmlStripper {
             val name = tagName(raw)
 
             if (!closing && name in DROP_BLOCKS) {
-                val close = indexOfIgnoreCase(html, "</$name", j + 1)
-                if (close < 0) {
-                    // No closing tag: drop the rest of the document.
-                    i = length
-                    break
-                }
-                var k = close + 1
-                while (k < length && html[k] != '>') k++
-                i = if (k < length) k + 1 else length
+                val end = blocks.endOf(name, j + 1)
+                if (end < 0) break
+                i = end
                 out.append('\n')
                 continue
             }
@@ -94,17 +89,13 @@ object HtmlStripper {
      * catalogue controls, which turns that into minutes of blocked CPU. This
      * walks the string once.
      *
-     * A block whose closer never appears is left in place, which is what the
-     * regexes did (no match means no removal) — dropping the tail instead would
-     * turn a merely malformed document into an unreadable one.
+     * A body opener implicitly closes the head. Otherwise an unterminated
+     * block stays in place so a malformed document retains its readable text.
      */
-    fun dropBlocks(html: String, blocks: Set<String> = DROP_BLOCKS): String {
+    fun dropBlocks(html: String): String {
         val length = html.length
         val out = StringBuilder(length)
-        // Block names already proven to have no closer anywhere ahead. Without
-        // this, every `<script>` opener in a document that never closes one
-        // would rescan the whole tail — the exact quadratic the regexes had.
-        val noCloser = mutableSetOf<String>()
+        val blocks = BlockScanner(html)
         var copied = 0
         var i = 0
         while (i < length) {
@@ -119,18 +110,15 @@ object HtmlStripper {
 
             val raw = html.substring(i + 1, j)
             val name = tagName(raw)
-            if (!raw.startsWith("/") && name in blocks && name !in noCloser) {
-                val close = indexOfIgnoreCase(html, "</$name", j + 1)
-                if (close < 0) {
+            if (!raw.startsWith("/") && name in DROP_BLOCKS) {
+                val end = blocks.endOf(name, j + 1)
+                if (end < 0) {
                     // Unterminated: keep the block, resume after its opener.
-                    noCloser.add(name)
                     i = j + 1
                     continue
                 }
                 out.append(html, copied, i)
-                var k = close + 1
-                while (k < length && html[k] != '>') k++
-                i = if (k < length) k + 1 else length
+                i = end
                 copied = i
                 continue
             }
@@ -141,13 +129,33 @@ object HtmlStripper {
         return out.toString()
     }
 
-    private fun indexOfIgnoreCase(haystack: String, needle: String, from: Int): Int {
-        val limit = haystack.length - needle.length
-        var i = from
-        while (i <= limit) {
-            if (haystack.regionMatches(i, needle, 0, needle.length, ignoreCase = true)) return i
-            i++
+    private class BlockScanner(private val html: String) {
+        // Each missing closer can cause at most one scan to the end of the document.
+        private val noCloser = mutableSetOf<String>()
+
+        /** Exclusive end of the block, or -1 if it is unterminated. */
+        fun endOf(name: String, from: Int): Int {
+            if (name in noCloser) return -1
+            val closing = "</$name"
+            var bodyStart = -1
+            var i = html.indexOf('<', from)
+            while (i >= 0) {
+                if (html.regionMatches(i, closing, 0, closing.length, ignoreCase = true)) {
+                    // Require the entire name so </header> cannot close <head>.
+                    var end = i + closing.length
+                    while (end < html.length && html[end].isWhitespace()) end++
+                    if (html.getOrNull(end) == '>') return end + 1
+                } else if (name == "head" && bodyStart < 0 &&
+                    html.regionMatches(i, "<body", 0, 5, ignoreCase = true)
+                ) {
+                    // Prefer an explicit </head> over a literal "<body>" in a script.
+                    val boundary = html.getOrNull(i + 5)
+                    if (boundary == '>' || boundary?.isWhitespace() == true) bodyStart = i
+                }
+                i = html.indexOf('<', i + 1)
+            }
+            noCloser.add(name)
+            return bodyStart
         }
-        return -1
     }
 }

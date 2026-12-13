@@ -6,9 +6,11 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeContent
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -112,13 +114,9 @@ fun LexiReadApp(container: AppContainer, onSetVolumeKeyListener: (((Int) -> Bool
 
   Scaffold(
     modifier = Modifier.fillMaxSize(),
-    // Default `systemBars` covers status + navigation + caption bars but NOT the
-    // display cutout, so in landscape on a notched device the page text ran under
-    // the notch. `safeContent` is exactly systemBars + displayCutout.
-    //
-    // Deliberately not `safeDrawing`: that also folds the IME into innerPadding,
-    // which would make SettingsScreen's `imePadding()` double-count the keyboard.
-    contentWindowInsets = WindowInsets.safeContent,
+    // Keep text clear of cutouts without reserving gesture edges on every page.
+    // Screens with input fields handle the IME locally via imePadding().
+    contentWindowInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout),
     bottomBar = {
       if (showBottomBar) {
         NavigationBar {

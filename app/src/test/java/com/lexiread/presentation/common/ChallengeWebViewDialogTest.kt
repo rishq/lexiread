@@ -67,9 +67,18 @@ class ChallengeWebViewDialogTest {
     }
 
     @Test
-    fun `an unknown initial host does not dead-end the dialog`() {
-        // The check URL had no parseable host: there is nothing to compare
-        // against, so the previous permissive behaviour is kept.
-        assertTrue(isTrustedNavigation("anything.example", null))
+    fun `a shared public or private suffix does not establish site identity`() {
+        assertTrue(isTrustedNavigation("login.books.co.uk", "www.books.co.uk"))
+        assertFalse(isTrustedNavigation("other.co.uk", "books.co.uk"))
+        assertFalse(isTrustedNavigation("other.github.io", "books.github.io"))
+    }
+
+    @Test
+    fun `navigation requires an initial host and only exact matches work without a site`() {
+        assertFalse(isTrustedNavigation("anything.example", null))
+        assertFalse(isTrustedNavigation("anything.example", ""))
+        assertTrue(isTrustedNavigation("localhost", "localhost"))
+        assertFalse(isTrustedNavigation("other", "localhost"))
+        assertFalse(isTrustedNavigation("books.co.uk", "co.uk"))
     }
 }

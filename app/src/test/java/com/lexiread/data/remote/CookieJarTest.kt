@@ -1,6 +1,7 @@
 package com.lexiread.data.remote
 
 import okhttp3.Cookie
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
@@ -75,19 +76,28 @@ class CookieJarTest {
     }
 
     @Test
-    fun `a deletion cookie is applied instead of being ignored`() {
-        val stored = listOf(cookie("session", "live"))
-        // `Set-Cookie: session=; Max-Age=0` — OkHttp models it as an expiry in
-        // the past. Dropping it (the old behaviour) kept the user logged in
-        // after the server had logged them out.
-        val deletion = listOf(cookie("session", "", expiresAt = 0L))
+    fun `a deletion removes the matching cookie from the next request`() {
+        val jar = RetrofitClient.CatalogCookieJar()
+        val url = "https://annas-archive.gl/search".toHttpUrl()
+        val scoped = cookie("session", "scoped", path = "/search")
+        jar.saveFromResponse(url, listOf(cookie("session", "live"), scoped))
+        val deletion = requireNotNull(Cookie.parse(url, "session=; Max-Age=0; Path=/"))
 
-        val merged = RetrofitClient.mergeCookies(stored, deletion)
+        jar.saveFromResponse(url, listOf(deletion))
 
-        assertEquals(1, merged.size)
-        assertTrue(
-            "the tombstone must replace the live cookie",
-            merged.single().expiresAt < System.currentTimeMillis()
-        )
+        assertEquals(listOf(scoped), jar.loadForRequest(url))
+    }
+
+    @Test
+    fun `a cookie expiring between requests is removed without another response`() {
+        var now = 1000L
+        val jar = RetrofitClient.CatalogCookieJar { now }
+        val url = "https://annas-archive.gl/".toHttpUrl()
+        val session = cookie("session", "live", expiresAt = 2000L)
+        jar.saveFromResponse(url, listOf(session))
+        assertEquals(listOf(session), jar.loadForRequest(url))
+
+        now = 2000L
+        assertTrue(jar.loadForRequest(url).isEmpty())
     }
 }

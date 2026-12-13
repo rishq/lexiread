@@ -25,6 +25,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.lexiread.data.remote.RetrofitClient
+import okhttp3.HttpUrl
 
 /**
  * Passes a source's browser check in a real WebView.
@@ -252,37 +253,23 @@ internal fun isChallengePage(title: String, marker: String): Boolean =
  *
  * Anything else is refused, and the dialog keeps "Open in browser" for the cases
  * this list does not cover (a third-party identity provider, for instance).
- * [initialHost] null means the check URL had no host at all; there is nothing to
- * compare against then, so the previous permissive behaviour is kept rather than
- * dead-ending the dialog.
+ * The initial host is required to establish the site's identity.
  */
 internal fun isTrustedNavigation(targetHost: String?, initialHost: String?): Boolean {
-    if (targetHost.isNullOrBlank()) return false
-    if (initialHost.isNullOrBlank()) return true
+    if (targetHost.isNullOrBlank() || initialHost.isNullOrBlank()) return false
     if (targetHost == initialHost) return true
 
-    val targetSite = registrableParent(targetHost)
-    val initialSite = registrableParent(initialHost)
-    if (targetSite != null && targetSite == initialSite) return true
+    val initialSite = registrableParent(initialHost) ?: return false
+    if (registrableParent(targetHost) == initialSite) return true
 
     return TRUSTED_CHALLENGE_HOSTS.any { targetHost == it || targetHost.endsWith(".$it") }
 }
 
-/**
- * Last two labels of a host, or the host itself when it has fewer.
- *
- * Deliberately not a public-suffix lookup: this only ever *widens* trust within
- * the site the check was opened on, and every source host here (`zlib.bz`,
- * `annas-archive.gl`, `z-library.ec`) is a two-label name, so a multi-part
- * suffix such as `co.uk` cannot be the comparison base.
- */
-private fun registrableParent(host: String): String? {
-    val labels = host.trimEnd('.').split('.').filter { it.isNotBlank() }
-    return when {
-        labels.size >= 2 -> labels.takeLast(2).joinToString(".")
-        labels.size == 1 -> labels.single()
-        else -> null
-    }
+/** Resolve user-configured hosts against OkHttp's public suffix list, including private suffixes. */
+private fun registrableParent(host: String): String? = try {
+    HttpUrl.Builder().scheme("https").host(host).build().topPrivateDomain()
+} catch (_: IllegalArgumentException) {
+    null
 }
 
 /** Hosts that a browser check legitimately navigates to. */

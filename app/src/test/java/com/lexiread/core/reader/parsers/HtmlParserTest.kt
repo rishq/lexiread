@@ -64,6 +64,21 @@ class HtmlParserTest {
     }
 
     @Test
+    fun `omitted head end tag preserves the first chapter inside a header`() = runBlocking {
+        val html = """
+            <html><head><title>Example</title>
+            <body class="book"><header><h1>One</h1></header><p>First text.</p>
+            <h1>Two</h1><p>Second text.</p></body></html>
+        """.trimIndent()
+
+        val chapters = parser.parseChapters(write(html))
+
+        assertEquals(listOf("One", "Two"), chapters.map { it.title })
+        assertTrue(chapters.first().content.contains("First text."))
+        assertTrue(chapters.last().content.contains("Second text."))
+    }
+
+    @Test
     fun `drops script style and markup from the text`() = runBlocking {
         val chapters = parser.parseChapters(write(document))
 
