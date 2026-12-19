@@ -187,19 +187,7 @@ class PaginationEngine(private val context: Context) : Paginator {
         }
 
         val lineEndOffset = staticLayout.getLineEnd(fittingLines - 1)
-        var actualEndOffset = startOffset + lineEndOffset
-
-        if (actualEndOffset < text.length) {
-            val spaceBefore = text.lastIndexOf(' ', actualEndOffset)
-            val newlineBefore = text.lastIndexOf('\n', actualEndOffset)
-            val breakPoint = maxOf(spaceBefore, newlineBefore)
-
-            if (breakPoint > startOffset + (lineEndOffset / 2)) {
-                actualEndOffset = breakPoint + 1
-            }
-        }
-
-        return actualEndOffset.coerceAtMost(text.length)
+        return pageBreakOffset(text, startOffset, startOffset + lineEndOffset)
     }
 
     private fun createStaticLayout(
@@ -218,4 +206,16 @@ class PaginationEngine(private val context: Context) : Paginator {
             .setIncludePad(false)
             .build()
     }
+}
+
+internal fun pageBreakOffset(text: CharSequence, start: Int, end: Int): Int {
+    if (end >= text.length) return text.length
+    // Only breaks strictly past the midpoint are eligible.
+    val midpoint = start + (end - start) / 2
+    for (index in end downTo midpoint + 1) {
+        when (text[index]) {
+            ' ', '\n' -> return index + 1
+        }
+    }
+    return end
 }

@@ -100,7 +100,8 @@ class ReaderViewModelTest {
                     pageIndex = pageIndex,
                     totalPagesInChapter = count,
                     text = "chapter-$chapterIndex-${widthPx}x$heightPx-page-$pageIndex",
-                    chapterTitle = "Chapter ${chapterIndex + 1}"
+                    chapterTitle = "Chapter ${chapterIndex + 1}",
+                    startOffsetInChapter = pageIndex * (1500 / count)
                 )
             }
         }
@@ -287,12 +288,57 @@ class ReaderViewModelTest {
     }
 
     @Test
+    fun `missing file reloads book instead of displaying catalog description`() {
+        val missing = book.copy(
+            filePath = context.filesDir.resolve("missing-reader-test.epub").absolutePath,
+            fullText = null,
+            description = "Catalog synopsis",
+            isImported = false
+        )
+        val repo = FakeBookRepo(book, progressFlow, storedBook = missing)
+        val reader = buildViewModel(repo)
+        reader.onTextAreaDimensionsChanged(360, 600)
+        awaitUntil { reader.uiState.value.pagesForCurrentChapter.isNotEmpty() }
+        val state = reader.uiState.value
+        assertEquals(1, repo.fetchCount)
+        assertEquals(book, state.book)
+        assertEquals(3, state.totalChapterCount)
+        assertEquals(1, state.currentChapterIndex)
+        assertEquals(1, state.chapters[1].index)
+    }
+
+    @Test
     fun `book finishes loading`() {
         awaitUntil { !viewModel.uiState.value.isLoadingBook }
         // The old assertion (`book != null || errorMessage != null`) was true in
         // every case, including the failure one it was meant to exclude.
         assertEquals("Test Book", viewModel.uiState.value.book?.title)
         assertNull(viewModel.uiState.value.errorMessage)
+    }
+
+    @Test
+    fun `resize keeps the first visible character on screen`() {
+        viewModel.onTextAreaDimensionsChanged(360, 600)
+        awaitUntil { viewModel.uiState.value.pagesForCurrentChapter.size == 3 }
+        viewModel.goToPage(2)
+        viewModel.onTextAreaDimensionsChanged(500, 900)
+        awaitUntil { viewModel.uiState.value.pagesForCurrentChapter.size == 5 }
+        assertEquals(3, viewModel.uiState.value.currentPageIndex)
+    }
+
+    @Test
+    fun `resize while opening previous chapter still lands on its last page`() {
+        viewModel.onTextAreaDimensionsChanged(360, 600)
+        awaitUntil { viewModel.uiState.value.pagesForCurrentChapter.size == 3 }
+        val release = CompletableDeferred<Unit>()
+        paginator.gate = 0 to release
+        viewModel.previousPage()
+        awaitUntil { paginator.callsFor(0).isNotEmpty() }
+        viewModel.onTextAreaDimensionsChanged(500, 900)
+        release.complete(Unit)
+        awaitUntil { viewModel.uiState.value.pagesForCurrentChapter.size == 5 }
+        assertEquals(0, viewModel.uiState.value.pagesForCurrentChapter.first().chapterIndex)
+        assertEquals(4, viewModel.uiState.value.currentPageIndex)
     }
 
     @Test

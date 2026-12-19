@@ -232,7 +232,7 @@ class ReaderViewModel(
                 val needsDownload = stored == null ||
                     (stored.filePath.isNullOrBlank() && bookImporter.getChapterCount(stored) == 0)
 
-                val book = if (needsDownload) {
+                var book = if (needsDownload) {
                     val fetchResult = bookRepository.fetchAndSaveFullBook(
                         stored ?: Book(id = bookId, title = "Classic Book", author = "Unknown")
                     )
@@ -261,26 +261,21 @@ class ReaderViewModel(
                 // the lazily loaded window — otherwise navigation bounds collapse
                 // to a single chapter. Clamp the saved chapter to it so a stale
                 // out-of-range index cannot empty the window (BUG-28).
-                val totalChapters = bookImporter.getChapterCount(book)
-                val targetChapter = (progress?.currentChapter ?: 0)
-                    .coerceIn(0, (totalChapters - 1).coerceAtLeast(0))
+                val requestedChapter = progress?.currentChapter ?: 0
+                var window = initialWindow(book, requestedChapter)
 
-                // Lazy loading: load only the target chapter initially.
-                // For books with a file path or chapters in DB, this loads one
-                // chapter; for legacy fullText books, getChaptersForBook returns
-                // the single requested window.
-                var chapters = bookImporter.getChaptersForBook(book, limit = 1, offset = targetChapter)
-
-                if (chapters.isEmpty() && !book.isImported) {
+                if (window.chapters.isEmpty() && !book.isImported) {
                     // One clean re-download before reporting an error.
                     val refreshed = bookRepository.fetchAndSaveFullBook(
                         book = book,
                         forceRefresh = true
                     ).getOrNull()
                     if (refreshed != null) {
-                        chapters = bookImporter.getChaptersForBook(book, limit = 1, offset = targetChapter)
+                        book = refreshed
+                        window = initialWindow(book, requestedChapter)
                     }
                 }
+                val (totalChapters, targetChapter, chapters) = window
                 if (chapters.isEmpty()) {
                     _uiState.update {
                         it.copy(
@@ -304,7 +299,7 @@ class ReaderViewModel(
                 _uiState.update {
                     it.copy(
                         book = book,
-                        chapters = chapters,
+                        chapters = List(targetChapter) { index -> BookChapter("", "", index) } + chapters,
                         totalChapterCount = totalChapters,
                         isLoadingBook = false,
                         errorMessage = null
@@ -323,8 +318,6 @@ class ReaderViewModel(
 
                 // Trigger initial pagination if container size is ready
                 repaginateCurrentChapter()
-                // Prefetch the next chapter in the background
-                prefetchNextChapter()
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
@@ -339,6 +332,20 @@ class ReaderViewModel(
                 }
             }
         }
+    }
+
+    private data class InitialWindow(val count: Int, val index: Int, val chapters: List<BookChapter>)
+
+    private suspend fun initialWindow(book: Book, requested: Int): InitialWindow {
+        val count = bookImporter.getChapterCount(book)
+        if (count > 0) {
+            val index = requested.coerceIn(0, count - 1)
+            return InitialWindow(count, index, bookImporter.getChaptersForBook(book, 1, index))
+        }
+        // An uncached file is parsed in full even for a single requested chapter.
+        val parsed = bookImporter.getChaptersForBook(book)
+        val index = requested.coerceIn(0, parsed.lastIndex.coerceAtLeast(0))
+        return InitialWindow(parsed.size, index, listOfNotNull(parsed.getOrNull(index)))
     }
 
     private fun observePreferencesBookmarksAndHighlights() {
@@ -359,7 +366,10 @@ class ReaderViewModel(
                         highlights = highlights
                     )
                 }
-                if (prevSettings != settings) {
+                if (prevSettings.fontSizeSp != settings.fontSizeSp ||
+                    prevSettings.lineHeightMultiplier != settings.lineHeightMultiplier ||
+                    prevSettings.fontFamilyName != settings.fontFamilyName
+                ) {
                     // Settings changed: all cached pages are now stale.
                     invalidatePagination()
                     repaginateCurrentChapter()
@@ -430,6 +440,9 @@ class ReaderViewModel(
     private fun lastChapterIndex(state: ReaderUiState = _uiState.value): Int =
         ((state.totalChapterCount.takeIf { it > 0 } ?: state.chapters.size) - 1).coerceAtLeast(0)
 
+    // Keep explicit navigation across cancellation by a resize or font change.
+    private var pendingPageIndex: Int? = null
+
     fun repaginateCurrentChapter() {
         if (_uiState.value.chapters.isEmpty() || availableWidthPx <= 0 || availableHeightPx <= 0) return
 
@@ -466,10 +479,19 @@ class ReaderViewModel(
                     fresh
                 }
 
+                currentCoroutineContext().ensureActive()
+                val anchor = currentState.pagesForCurrentChapter
+                    .getOrNull(currentState.currentPageIndex)
+                    ?.takeIf { it.chapterIndex == chapterIdx }
+                    ?.startOffsetInChapter
+                val target = pendingPageIndex ?: anchor?.let { offset ->
+                    pages.indexOfLast { it.startOffsetInChapter <= offset }
+                } ?: currentState.currentPageIndex
+                pendingPageIndex = null
                 _uiState.update {
                     it.copy(
                         pagesForCurrentChapter = pages,
-                        currentPageIndex = it.currentPageIndex.coerceIn(0, (pages.size - 1).coerceAtLeast(0)),
+                        currentPageIndex = target.coerceIn(0, pages.lastIndex.coerceAtLeast(0)),
                         isPaginating = false
                     )
                 }
@@ -531,6 +553,7 @@ class ReaderViewModel(
 
     fun nextPage() {
         val state = _uiState.value
+        if (state.isPaginating || state.pagesForCurrentChapter.isEmpty()) return
         if (state.currentPageIndex < state.pagesForCurrentChapter.size - 1) {
             _uiState.value = state.copy(currentPageIndex = state.currentPageIndex + 1)
             saveCurrentProgress()
@@ -542,6 +565,7 @@ class ReaderViewModel(
 
     fun previousPage() {
         val state = _uiState.value
+        if (state.isPaginating || state.pagesForCurrentChapter.isEmpty()) return
         if (state.currentPageIndex > 0) {
             _uiState.value = state.copy(currentPageIndex = state.currentPageIndex - 1)
             saveCurrentProgress()
@@ -583,86 +607,17 @@ class ReaderViewModel(
     fun goToChapter(chapterIndex: Int, targetPageIndex: Int = 0) {
         if (_uiState.value.chapters.isEmpty()) return
         val validChapterIdx = chapterIndex.coerceIn(0, lastChapterIndex())
-
+        prefetchJob?.cancel()
+        pendingPageIndex = targetPageIndex
         _uiState.update {
             it.copy(
                 currentChapterIndex = validChapterIdx,
                 currentPageIndex = 0,
+                pagesForCurrentChapter = emptyList(),
                 showTocDialog = false
             )
         }
-
-        paginationJob?.cancel()
-        paginationJob = viewModelScope.launch {
-                _uiState.update { it.copy(isPaginating = true) }
-                try {
-                    // Check cache first
-                    val cached = paginationCache[validChapterIdx]
-                if (cached != null) {
-                    val pageIdx = if (targetPageIndex == Int.MAX_VALUE) {
-                        (cached.size - 1).coerceAtLeast(0)
-                    } else {
-                        targetPageIndex.coerceIn(0, (cached.size - 1).coerceAtLeast(0))
-                    }
-                    _uiState.update {
-                        it.copy(
-                            pagesForCurrentChapter = cached,
-                            currentPageIndex = pageIdx,
-                            isPaginating = false
-                        )
-                    }
-                    saveCurrentProgress()
-                    prefetchNextChapter()
-                    return@launch
-                }
-
-                // Need the chapter loaded: if not in the list, fetch it.
-                // `loadChapter` merges atomically, so a concurrent prefetch cannot
-                // be clobbered by a merge into a stale snapshot.
-                val chapter = chapterAt(validChapterIdx) ?: loadChapter(validChapterIdx)
-
-                if (chapter == null) {
-                    _uiState.update {
-                        it.copy(isPaginating = false, errorMessage = "Chapter $validChapterIdx not found.")
-                    }
-                    return@launch
-                }
-
-                val pages = paginationEngine.paginateChapter(
-                    chapter = chapter,
-                    settings = _uiState.value.readerSettings,
-                    availableWidthPx = availableWidthPx,
-                    availableHeightPx = availableHeightPx
-                )
-                currentCoroutineContext().ensureActive()
-                paginationCache[chapter.index] = pages
-
-                val pageIdx = if (targetPageIndex == Int.MAX_VALUE) {
-                    (pages.size - 1).coerceAtLeast(0)
-                } else {
-                    targetPageIndex.coerceIn(0, (pages.size - 1).coerceAtLeast(0))
-                }
-
-                _uiState.update {
-                    it.copy(
-                        pagesForCurrentChapter = pages,
-                        currentPageIndex = pageIdx,
-                        isPaginating = false
-                    )
-                }
-                saveCurrentProgress()
-                prefetchNextChapter()
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                _uiState.update {
-                    it.copy(
-                        isPaginating = false,
-                        errorMessage = UserErrorMessages.messageFor(e, "This page could not be displayed.")
-                    )
-                }
-            }
-        }
+        repaginateCurrentChapter()
     }
 
     private fun saveCurrentProgress() {

@@ -326,7 +326,8 @@ class BookImporter(
         // Last resort: try fullText (for legacy books without a file).
         // limit/offset apply here too — the reader asks for one chapter at a
         // time, and splitting the whole book defeats lazy loading.
-        val rawText = book.fullText ?: book.description ?: ""
+        // A missing file must trigger recovery, even when catalog metadata exists.
+        val rawText = book.fullText?.takeIf { it.isNotBlank() } ?: return@withContext emptyList()
         val allChapters = ChapterParser.splitIntoChapters(rawText)
         if (limit != null) allChapters.drop(offset).take(limit) else allChapters.drop(offset)
     }
