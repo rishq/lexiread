@@ -172,6 +172,10 @@ class BooksRepositoryImpl(
             }
 
             val domain = edition.toDomainBook()
+            val local = bookRepository.getBookById(domain.id)
+            if (local?.filePath?.let { java.io.File(it).isFile } == true) {
+                return@runSuspendCatching local
+            }
             val source = sources.firstOrNull { it.owns(domain) && it.canDownload(domain) }
                 ?: throw UnsupportedOperationException(
                     "No source can supply the text of '${book.title}'."

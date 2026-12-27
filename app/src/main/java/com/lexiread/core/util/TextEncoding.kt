@@ -157,6 +157,4 @@ object TextEncoding {
         }.isSuccess
     }
 
-    /** Convenience overload for files small enough to hold fully in memory. */
-    fun readFileText(bytes: ByteArray): String = decode(bytes)
 }

@@ -80,7 +80,8 @@ data class Bookmark(
     val scrollOffset: Int,
     val snippet: String,
     val note: String? = null,
-    val timestamp: Long = System.currentTimeMillis()
+    val timestamp: Long = System.currentTimeMillis(),
+    val chapterIndex: Int? = null
 )
 
 /** Highlight color keys. The key is persisted; the actual color lives in UI. */

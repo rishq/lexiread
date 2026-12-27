@@ -19,7 +19,7 @@ on:
         type: boolean
         default: true
       release_tag:
-        description: 'Release Tag (e.g. v1.0.0). If left empty, a timestamp-based tag will be generated.'
+        description: 'Release Tag (e.g. v1.0.0). If left empty, a run-number-based tag will be generated.'
         required: false
         type: string
         default: ''
@@ -106,16 +106,58 @@ jobs:
             keytool -genkeypair -alias androiddebugkey -keypass android -keystore debug.keystore -storepass android -dname "CN=Android Debug,O=Android,C=US" -keyalg RSA -keysize 2048 -validity 10000
           fi
 
-      - name: Run Unit Tests
-        run: ./gradlew testDebugUnitTest --continue
+      # Robolectric resolves its `android-all` jar itself, at test runtime, through
+      # MavenArtifactFetcher — not through Gradle. The Gradle cache therefore never
+      # covered it, so every run re-downloaded it from Maven Central, and one
+      # network blip failed all 17 Robolectric classes in @BeforeClass with
+      # `AssertionError at MavenArtifactFetcher` + `IOException`. That is exactly
+      # what turned the v1.0.36 tag run red while the identical commit had passed
+      # on main four minutes earlier, and it had nothing to do with the code.
+      #
+      # Keyed on libs.versions.toml so a Robolectric bump invalidates it.
+      - name: Cache Robolectric runtime jars
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.m2/repository/org/robolectric
+            ~/.cache/robolectric
+          key: robolectric-${{ runner.os }}-${{ hashFiles('gradle/libs.versions.toml') }}
+          restore-keys: |
+            robolectric-${{ runner.os }}-
 
-      # N-4 (audit 2026-09-17): androidTest sources were never compiled in CI, so
-      # a broken instrumented test could reach main unnoticed — the same class of
-      # failure that already happened once with unit tests. Compiling the source
-      # set catches that without needing an emulator; running it on a device
-      # would be the next step.
-      - name: Compile Instrumented Tests (androidTest)
-        run: ./gradlew assembleDebugAndroidTest
+      # The cache above makes the download rare; this makes the remaining case
+      # survivable. The retry is gated on the failure actually being the artifact
+      # fetch, so a genuine test failure still fails on the first run and is never
+      # masked by a second attempt.
+      - name: Run Unit Tests
+        run: |
+          # The runner's shell is `bash -e`, which would abort on the first failing
+          # Gradle invocation and skip the retry below.
+          set +e
+          ./gradlew testDebugUnitTest --continue
+          status=$?
+          if [ $status -ne 0 ] && python3 - <<'PY'
+          import pathlib, xml.etree.ElementTree as ET
+          failures = [node for path in pathlib.Path("app/build/test-results/testDebugUnitTest").glob("TEST-*.xml")
+                      for node in ET.parse(path).iter() if node.tag in ("failure", "error")]
+          raise SystemExit(0 if failures and all("MavenArtifactFetcher" in "".join(f.itertext()) for f in failures) else 1)
+          PY
+          then
+            echo "::warning::Robolectric could not download its runtime jars; retrying once."
+            ./gradlew testDebugUnitTest --continue
+            status=$?
+          fi
+          exit $status
+
+      - name: Enable KVM for Android tests
+        run: sudo chmod 666 /dev/kvm
+
+      - name: Run instrumented tests
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          script: ./gradlew connectedDebugAndroidTest
 
       - name: Build Debug APK
         run: ./gradlew assembleDebug
@@ -235,6 +277,31 @@ jobs:
             echo "KEYSTORE_PATH=$GITHUB_WORKSPACE/my-upload-key.jks" >> $GITHUB_ENV
           fi
 
+      - name: Determine Release Tag
+        id: release_info
+        env:
+          RELEASE_TAG_INPUT: ${{ github.event.inputs.release_tag }}
+          GITHUB_RUN_NUMBER_ENV: ${{ github.run_number }}
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            TAG_NAME="${GITHUB_REF#refs/tags/}"
+            if [[ -n "$RELEASE_TAG_INPUT" && "$RELEASE_TAG_INPUT" != "$TAG_NAME" ]]; then
+              echo "::error::Selected tag and release_tag differ"
+              exit 1
+            fi
+          elif [[ -n "$RELEASE_TAG_INPUT" && "$RELEASE_TAG_INPUT" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z._-]+)?$ ]]; then
+            TAG_NAME="$RELEASE_TAG_INPUT"
+          else
+            if [ -n "$RELEASE_TAG_INPUT" ]; then echo "::error::Invalid release tag"; exit 1; fi
+            TAG_NAME="v1.0.$GITHUB_RUN_NUMBER_ENV"
+          fi
+          [[ "$TAG_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z._-]+)?$ ]] || exit 1
+          if git show-ref --verify --quiet "refs/tags/$TAG_NAME"; then
+            [[ "$(git rev-list -n 1 "refs/tags/$TAG_NAME")" == "$GITHUB_SHA" ]] || exit 1
+          fi
+          echo "tag_name=${TAG_NAME}" >> $GITHUB_OUTPUT
+          echo "Release tag determined: ${TAG_NAME}"
+
       - name: Build Release APK & Bundle (AAB)
         env:
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
@@ -242,7 +309,7 @@ jobs:
           VERSION_CODE: ${{ github.run_number }}
           # Tag pushes expose version via GITHUB_REF_NAME; dispatch custom
           # tags arrive only via inputs, so forward explicitly (env:, not bash).
-          RELEASE_VERSION: ${{ github.event.inputs.release_tag }}
+          RELEASE_VERSION: ${{ steps.release_info.outputs.tag_name }}
         run: |
           # P2-10 + N-2: this step must fail loudly when release signing or the
           # build is broken. app/build.gradle.kts now refuses to assemble a
@@ -280,28 +347,8 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Determine Release Tag
-        id: release_info
-        # The `push to main` clause that used to be here is gone: the job itself
-        # no longer runs on that event, so it was unreachable.
-        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && github.event.inputs.create_release != 'false')
-        env:
-          RELEASE_TAG_INPUT: ${{ github.event.inputs.release_tag }}
-          GITHUB_RUN_NUMBER_ENV: ${{ github.run_number }}
-        run: |
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
-            TAG_NAME="${GITHUB_REF#refs/tags/}"
-          elif [[ -n "$RELEASE_TAG_INPUT" && "$RELEASE_TAG_INPUT" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z._-]+)?$ ]]; then
-            TAG_NAME="$RELEASE_TAG_INPUT"
-          else
-            if [ -n "$RELEASE_TAG_INPUT" ]; then echo "::warning::Ignoring invalid release_tag, using default."; fi
-            TAG_NAME="v1.0.$GITHUB_RUN_NUMBER_ENV"
-          fi
-          echo "tag_name=${TAG_NAME}" >> $GITHUB_OUTPUT
-          echo "Release tag determined: ${TAG_NAME}"
-
       - name: Create GitHub Release and Upload Assets
-        if: steps.release_info.outputs.tag_name != ''
+        if: github.event_name == 'push' || inputs.create_release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_TAG: ${{ steps.release_info.outputs.tag_name }}
@@ -310,5 +357,4 @@ jobs:
           TAG="$RELEASE_TAG"
           FLAGS=""
           if [ "$IS_PRERELEASE" = "true" ]; then FLAGS="$FLAGS --prerelease"; fi
-          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "LexiRead $TAG" --generate-notes $FLAGS
-          gh release upload "$TAG" outputs/* --clobber
+          gh release create "$TAG" outputs/* --target "$GITHUB_SHA" --title "LexiRead $TAG" --generate-notes $FLAGS

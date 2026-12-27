@@ -83,6 +83,23 @@ fun CatalogScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
+    var preview by remember { mutableStateOf<CatalogBook?>(null) }
+    preview?.let { book ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { preview = null },
+            title = { Text(book.title) },
+            text = { Text(book.description.orEmpty(), maxLines = 12) },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    preview = null
+                    viewModel.addToLibrary(book)
+                }) { Text("Save to library") }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { preview = null }) { Text("Close") }
+            }
+        )
+    }
     var challengeUrl by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
@@ -192,7 +209,7 @@ fun CatalogScreen(
                         openingBookId = state.openingBookId,
                         isLoadingMore = state.isLoadingMore,
                         hasMore = state.hasMore,
-                        onCardClick = { viewModel.openDetails(it) },
+                        onCardClick = { preview = it },
                         onReadClick = { viewModel.openBook(it) },
                         onAddLibrary = { viewModel.addToLibrary(it) }
                     )
@@ -369,7 +386,7 @@ private fun CatalogBookCard(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     SourceBadge(kind = book.source)
                     Spacer(modifier = Modifier.width(6.dp))
-                    if (book.canRead) {
+                    if ((book.canRead || book.identifiers.gutenbergId != null)) {
                         AssistChip(
                             onClick = {},
                             enabled = false,
@@ -388,7 +405,7 @@ private fun CatalogBookCard(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Button(
                         onClick = onReadClick,
-                        enabled = book.canRead && !isOpening,
+                        enabled = (book.canRead || book.identifiers.gutenbergId != null) && !isOpening,
                         shape = RoundedCornerShape(8.dp),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)

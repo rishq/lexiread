@@ -16,6 +16,7 @@ class TxtParser : BookParser {
     }
 
     override suspend fun parseChapters(file: File): List<BookChapter> = withContext(Dispatchers.IO) {
+        check(file.length() <= MAX_FILE_SIZE_BYTES) { "TXT exceeds 40 MiB." }
         val text = readWithEncodingDetection(file)
         ChapterParser.splitIntoChapters(text)
     }

@@ -1,5 +1,9 @@
 ﻿package com.lexiread.core.reader
 
+import androidx.room.withTransaction
+import kotlinx.coroutines.ensureActive
+import com.lexiread.data.repository.toEntity
+
 import android.content.Context
 import android.net.Uri
 import android.util.Log
@@ -20,7 +24,8 @@ import java.util.UUID
 
 class BookImporter(
     private val context: Context,
-    private val chapterDao: ChapterDao? = null
+    private val chapterDao: ChapterDao? = null,
+    private val database: com.lexiread.data.local.AppDatabase? = null
 ) {
 
     companion object {
@@ -37,6 +42,18 @@ class BookImporter(
         Fb2Parser(),
         TxtParser()
     )
+
+    /** Parse a new download directly, bypassing the old edition's Room cache. */
+    suspend fun validateDownload(book: Book) = withContext(Dispatchers.IO) {
+        val file = File(requireNotNull(book.filePath))
+        val parser = parsers.firstOrNull { it.canParse(book.format, file) }
+            ?: throw UnsupportedOperationException("Unsupported download format.")
+        val chapters = parser.parseChapters(file)
+        check(chapters.any { it.content.isNotBlank() }) { "The downloaded book has no readable text." }
+        check(chapters.size <= MAX_CHAPTERS && chapters.all { it.content.length <= MAX_CHAPTER_BYTES }) {
+            "Downloaded book exceeds chapter limits."
+        }
+    }
 
     /**
      * Imports a book from a content URI. Validates file size before copying,
@@ -125,9 +142,6 @@ class BookImporter(
                 return@withContext Result.failure(
                     IllegalStateException("Out of memory while parsing '$fileName'. The file may be a zip bomb or corrupted.")
                 )
-            } catch (e: Exception) {
-                Log.e(TAG, "Failed to parse chapters from $fileName", e)
-                emptyList()
             }
 
             // A blank chapter is not a chapter. Persisting one costs a row that
@@ -148,31 +162,21 @@ class BookImporter(
                 )
             }
 
-            // P2-3: cap BEFORE persist so the full list becomes GC-eligible
-            // immediately — parseChapters() still returns everything, but we
-            // never hold two full copies (raw + entities) at once.
-            val cappedChapters = readableChapters.take(MAX_CHAPTERS).map { ch ->
-                if (ch.content.length.toLong() > MAX_CHAPTER_BYTES) {
-                    ch.copy(content = ch.content.take(MAX_CHAPTER_BYTES.toInt()))
-                } else ch
-            }
-
-            // Persist chapters to DB if a DAO was provided.
-            if (chapterDao != null) {
-                val chapterEntities = cappedChapters.mapIndexed { index, ch ->
-                    ChapterEntity(
-                        bookId = bookId,
-                        title = ch.title,
-                        content = ch.content,
-                        chapterIndex = index
-                    )
-                }
-                chapterDao.insertChapters(chapterEntities)
+            check(readableChapters.size <= MAX_CHAPTERS &&
+                readableChapters.all { it.content.length <= MAX_CHAPTER_BYTES }
+            ) { "Document exceeds chapter limits." }
+            val chapterEntities = readableChapters.mapIndexed { index, ch ->
+                ChapterEntity(
+                    bookId = bookId,
+                    title = ch.title,
+                    content = ch.content,
+                    chapterIndex = index
+                )
             }
 
             val book = Book(
                 id = bookId,
-                title = metadata.title ?: fileName,
+                title = if (extension == "txt") fileName.substringBeforeLast('.') else metadata.title ?: fileName,
                 author = metadata.author ?: "Unknown Author",
                 coverUrl = metadata.coverPath,
                 description = metadata.description ?: "Imported personal book.",
@@ -187,10 +191,22 @@ class BookImporter(
                 addedTimestamp = System.currentTimeMillis()
             )
 
+            if (database != null) {
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                withContext(kotlinx.coroutines.NonCancellable) {
+                    database.withTransaction {
+                        database.bookDao().insertBook(book.toEntity())
+                        database.chapterDao().insertChapters(chapterEntities)
+                    }
+                }
+            } else {
+                chapterDao?.insertChapters(chapterEntities)
+            }
             Result.success(book)
         } catch (e: Exception) {
             Log.e(TAG, "Error importing book from uri: $uri", e)
             bookFile?.let(::cleanupFailedImport)
+            if (e is kotlinx.coroutines.CancellationException) throw e
             Result.failure(e)
         }
     }
@@ -224,7 +240,7 @@ class BookImporter(
                 }
             }
         }
-        return name ?: uri.lastPathSegment
+        return (name ?: uri.lastPathSegment)?.substringAfterLast('/')?.substringAfterLast('\\')
     }
 
     private fun getExtension(fileName: String, mimeType: String): String {
@@ -301,17 +317,29 @@ class BookImporter(
                 }
 
                 // If DB is available, cache the parsed chapters for next time.
-                if (chapterDao != null && allChapters.isNotEmpty()) {
+                if (chapterDao != null && allChapters.isNotEmpty() &&
+                    allChapters.size <= MAX_CHAPTERS && allChapters.all { it.content.length <= MAX_CHAPTER_BYTES }
+                ) {
                     val entities = allChapters.filter { it.content.isNotBlank() }
-                        .take(MAX_CHAPTERS).mapIndexed { index, ch ->
+                        .mapIndexed { index, ch ->
                         ChapterEntity(
                             bookId = book.id,
                             title = ch.title,
-                            content = ch.content.take(MAX_CHAPTER_BYTES.toInt()),
+                            content = ch.content,
                             chapterIndex = index
                         )
                     }
-                    runCatching { chapterDao.insertChapters(entities) }
+                    com.lexiread.core.util.runSuspendCatching {
+                        if (database == null) {
+                            chapterDao.insertChapters(entities)
+                        } else {
+                            database.withTransaction {
+                                if (database.bookDao().getBookMetaById(book.id)?.filePath == path) {
+                                    chapterDao.insertChapters(entities)
+                                }
+                            }
+                        }
+                    }
                 }
 
                 val windowed = if (limit != null) {

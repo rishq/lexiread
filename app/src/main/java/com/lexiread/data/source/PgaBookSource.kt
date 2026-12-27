@@ -86,7 +86,7 @@ class PgaBookSource(
         }
 
         val cleaned = cleanPgaText(raw)
-        val destination = File(booksDir, "$idPrefix${number}.txt")
+        val destination = File(booksDir, "${java.util.UUID.randomUUID()}_$idPrefix${number}.txt")
         destination.writeText(cleaned, Charsets.UTF_8)
 
         book.copy(filePath = destination.absolutePath, format = FormatKind.TXT.name, isSaved = true)

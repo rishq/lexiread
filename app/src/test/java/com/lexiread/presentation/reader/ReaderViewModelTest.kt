@@ -440,6 +440,16 @@ class ReaderViewModelTest {
         assertEquals(2, savedProgresses.last().currentPage)
     }
 
+    @Test
+    fun `bookmark restores chapter and character offset then supports legacy page`() {
+        viewModel.onTextAreaDimensionsChanged(500, 900)
+        awaitUntil { viewModel.uiState.value.pagesForCurrentChapter.size == 5 }
+        viewModel.openBookmark(Bookmark(bookId = "b1", chapterIndex = 2, scrollOffset = 650, snippet = "excerpt"))
+        awaitUntil { viewModel.uiState.value.currentChapterIndex == 2 && viewModel.uiState.value.currentPageIndex == 2 }
+        viewModel.openBookmark(Bookmark(bookId = "b1", scrollOffset = 1, snippet = "Chapter 1, Page 2"))
+        awaitUntil { viewModel.uiState.value.currentChapterIndex == 0 && viewModel.uiState.value.currentPageIndex == 1 }
+    }
+
     // --- BUG-25: final page of final chapter must be 100% ---
 
     @Test

@@ -1,24 +1,28 @@
-# LexiRead Privacy Policy (P1-6 disclosure)
+# LexiRead Privacy Policy
 
-LexiRead works fully offline for reading. Some features send data to third
-parties — only after your explicit opt-in, and only the minimum needed.
+You can read local books offline. Network use depends on the features you use.
 
-## Cloud word lookups (opt-in, OFF by default)
+## Cloud word lookups (off by default)
 
-Tapping a word while reading can fetch definitions, translations and AI
-explanations from the network. When enabled, the selected fragment
-(a single word plus its sentence) is sent to:
+With your consent, tapping a word can send it to api.dictionaryapi.dev for
+definitions. For translation, if an API key is configured, the app may send
+the word to your selected AI provider automatically, even without tapping
+AI explain. Translation can also send the word and target language to
+api.mymemory.translated.net. AI explain sends the selection and up to 500
+characters of surrounding text to the selected provider (Google Gemini,
+OpenAI, Anthropic Claude or DeepSeek).
 
-| Purpose       | Recipient                          | Data sent              |
-|---------------|------------------------------------|------------------------|
-| Definitions   | `api.dictionaryapi.dev`            | selected word          |
-| Translation   | `api.mymemory.translated.net`      | selected word          |
-| AI explanation| Google Gemini / OpenAI / Anthropic Claude / DeepSeek (only the provider you selected in Settings, only when you tap “AI explain”) | word + sentence |
+Pronunciation uses the Android text-to-speech engine. Depending on the
+engine and voice, it may send the spoken text to its network service.
 
-No account data, no full book text, no reading history is ever transmitted.
-Catalog search/downloads contact public book catalogues (Gutenberg, Open
-Library, Internet Archive, Standard Ebooks, Google Books) — the search query
-only.
+## Online catalogue
+
+Opening the catalogue can contact multiple sources by default. Searches,
+cover requests and downloads may send queries, book identifiers and network
+metadata to Project Gutenberg, Gutenberg Australia, Open Library, Internet
+Archive, Standard Ebooks, Google Books, Anna?s Archive, My Library and
+their file or image hosts. Browser checks may set cookies. The cloud word
+lookup switch does not disable catalogue requests.
 
 ## Your control
 
@@ -30,7 +34,7 @@ only.
 
 ## Play Data Safety (for the release checklist)
 
-- Collected: user-entered API keys (stored on device), tapped words/sentences
+- Collected: user-entered API keys (stored on device), selected words and context
   (transmitted to the services above only with consent), search queries.
 - Shared: with the API providers listed above, only while the feature is on.
 - No data is sold. No advertising SDKs.

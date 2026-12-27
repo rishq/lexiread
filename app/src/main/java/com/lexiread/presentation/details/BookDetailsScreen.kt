@@ -182,7 +182,9 @@ fun BookDetailsScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
+                        val readable = state.canOpen
                         Button(
+                            enabled = readable,
                             onClick = { onReadClick(book.id) },
                             modifier = Modifier
                                 .weight(1f)
@@ -193,7 +195,7 @@ fun BookDetailsScreen(
                         ) {
                             Icon(imageVector = Icons.Filled.PlayArrow, contentDescription = null)
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text("Start Reading", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                            Text(if (readable) "Start Reading" else "Text unavailable", fontSize = 16.sp, fontWeight = FontWeight.Bold)
                         }
 
                         OutlinedButton(

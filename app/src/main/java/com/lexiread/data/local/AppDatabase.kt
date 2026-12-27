@@ -33,7 +33,7 @@ import com.lexiread.data.local.entity.TranslationCacheEntity
         CatalogCacheEntity::class,
         HighlightEntity::class
     ],
-    version = 8,
+    version = 9,
     exportSchema = true
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -198,35 +198,20 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
-        /**
-         * Preloaded books used to be seeded as favorites. Clear that flag on
-         * upgrade so the demo titles stop filling the Favorites tab. Only the
-         * two IDs that were seeded as favorites are touched — a favorite the
-         * user added to another preloaded book is left alone.
-         */
+        // Gutenberg IDs do not distinguish seeded books from user downloads.
         val MIGRATION_6_7 = object : Migration(6, 7) {
-            override fun migrate(db: SupportSQLiteDatabase) {
-                db.execSQL(
-                    "UPDATE `books` SET `isFavorite` = 0 " +
-                        "WHERE `id` IN ('gutenberg_1342', 'gutenberg_1661')"
-                )
-            }
+            override fun migrate(db: SupportSQLiteDatabase) = Unit
         }
 
-        /**
-         * Drops the word-learning table and removes the bundled demo books from
-         * existing libraries; the app now starts with an empty library.
-         */
         val MIGRATION_7_8 = object : Migration(7, 8) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("DROP TABLE IF EXISTS `saved_words`")
-                listOf("gutenberg_1342", "gutenberg_11", "gutenberg_1661", "gutenberg_215").forEach { id ->
-                    db.execSQL("DELETE FROM `book_chapters` WHERE `bookId` = ?", arrayOf(id))
-                    db.execSQL("DELETE FROM `reading_progress` WHERE `bookId` = ?", arrayOf(id))
-                    db.execSQL("DELETE FROM `bookmarks` WHERE `bookId` = ?", arrayOf(id))
-                    db.execSQL("DELETE FROM `highlights` WHERE `bookId` = ?", arrayOf(id))
-                    db.execSQL("DELETE FROM `books` WHERE `id` = ?", arrayOf(id))
-                }
+            }
+        }
+
+        val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE bookmarks ADD COLUMN chapterIndex INTEGER")
             }
         }
     }

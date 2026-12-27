@@ -60,7 +60,7 @@ class GutendexBookSource(
             )
 
         val url = UrlValidator.requireTrustedDownloadUrl(format.url)
-        val destination = File(booksDir, "gutenberg_$idNum.${BookFormatSelector.fileExtension(format.kind)}")
+        val destination = File(booksDir, "${java.util.UUID.randomUUID()}_gutenberg_$idNum.${BookFormatSelector.fileExtension(format.kind)}")
         gutendexApi.downloadFile(url).use { body ->
             SafeDownloader.downloadToFile(body, destination, MAX_DOWNLOAD_BYTES)
         }
@@ -215,7 +215,7 @@ class InternetArchiveBookSource(
             .build()
             .toString()
 
-        val destination = File(booksDir, "ia_${safeFileStem(identifier)}.${format.lowercase()}")
+        val destination = File(booksDir, "${java.util.UUID.randomUUID()}_ia_${safeFileStem(identifier)}.${format.lowercase()}")
         archiveApi.downloadFile(downloadUrl).use { body ->
             SafeDownloader.downloadToFile(body, destination, MAX_DOWNLOAD_BYTES)
         }
@@ -337,7 +337,7 @@ class StandardEbooksBookSource(
     private suspend fun downloadFromUrl(book: Book, epubUrl: String): Book {
         val shortId = book.id.removePrefix("${idPrefix}_")
         val safeId = shortId.replace(Regex("[^A-Za-z0-9._-]"), "_").take(96)
-        val destFile = File(booksDir, "se_$safeId.epub")
+        val destFile = File(booksDir, "${java.util.UUID.randomUUID()}_se_$safeId.epub")
         seApi.downloadFile(epubUrl).use { rb ->
             SafeDownloader.downloadToFile(rb, destFile, MAX_EPUB_BYTES)
         }

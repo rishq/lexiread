@@ -401,7 +401,24 @@ private fun LibraryBookCard(
                         onClick = onToggleFinished
                     )
 
-                    DeleteIconButton(onClick = onDelete)
+                    val confirm = remember(book.id) { androidx.compose.runtime.mutableStateOf(false) }
+                    DeleteIconButton(onClick = { confirm.value = true })
+                    if (confirm.value) {
+                        androidx.compose.material3.AlertDialog(
+                            onDismissRequest = { confirm.value = false },
+                            title = { Text("Delete ${book.title}?") },
+                            text = { Text("This removes the local copy, reading progress, bookmarks and highlights.") },
+                            confirmButton = {
+                                androidx.compose.material3.TextButton(onClick = {
+                                    confirm.value = false
+                                    onDelete()
+                                }) { Text("Delete") }
+                            },
+                            dismissButton = {
+                                androidx.compose.material3.TextButton(onClick = { confirm.value = false }) { Text("Cancel") }
+                            }
+                        )
+                    }
                 }
             }
         }

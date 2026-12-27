@@ -15,6 +15,7 @@ interface BookRepository {
     fun getSavedBooks(): Flow<List<Book>>
     fun getFinishedBooks(): Flow<List<Book>>
     suspend fun getBookById(id: String): Book?
+    suspend fun canOpen(book: Book): Boolean = !book.filePath.isNullOrBlank() || !book.fullText.isNullOrBlank()
     /** Re-download content when a previously cached file is corrupt or unreadable. */
     suspend fun fetchAndSaveFullBook(book: Book, forceRefresh: Boolean = false): Result<Book>
     suspend fun addBookToLibrary(book: Book)

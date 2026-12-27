@@ -54,7 +54,8 @@ class AppContainer(private val context: Context) {
             AppDatabase.MIGRATION_4_5,
             AppDatabase.MIGRATION_5_6,
             AppDatabase.MIGRATION_6_7,
-            AppDatabase.MIGRATION_7_8
+            AppDatabase.MIGRATION_7_8,
+            AppDatabase.MIGRATION_8_9
         )
             .build()
     }
@@ -68,7 +69,7 @@ class AppContainer(private val context: Context) {
     }
 
     val bookImporter: BookImporter by lazy {
-        BookImporter(context.applicationContext, database.chapterDao())
+        BookImporter(context.applicationContext, database.chapterDao(), database)
     }
 
     val paginationEngine: PaginationEngine by lazy {
@@ -120,7 +121,8 @@ class AppContainer(private val context: Context) {
             readingProgressDao = database.readingProgressDao(),
             bookmarkDao = database.bookmarkDao(),
             highlightDao = database.highlightDao(),
-            sources = bookSources
+            sources = bookSources,
+            validateDownload = bookImporter::validateDownload
         )
     }
 

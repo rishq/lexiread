@@ -205,7 +205,7 @@ class MigrationTest {
     }
 
     @Test
-    fun `migrate 6 to 7 unfavorites only the seeded demo books`() {
+    fun `migrate 6 to 7 preserves favorites even when IDs match old seeds`() {
         helper.createDatabase(testDatabaseName, 6).use { db ->
             listOf("gutenberg_1342", "gutenberg_1661", "gutenberg_11", "my_book").forEach { id ->
                 db.execSQL(
@@ -227,8 +227,8 @@ class MigrationTest {
         v7.query("SELECT `id`, `isFavorite` FROM `books` ORDER BY `id`").use { cursor ->
             val favorites = mutableMapOf<String, Int>()
             while (cursor.moveToNext()) favorites[cursor.getString(0)] = cursor.getInt(1)
-            assertEquals(0, favorites["gutenberg_1342"])
-            assertEquals(0, favorites["gutenberg_1661"])
+            assertEquals(1, favorites["gutenberg_1342"])
+            assertEquals(1, favorites["gutenberg_1661"])
             // A favorite the user set on another book must survive the upgrade.
             assertEquals(1, favorites["gutenberg_11"])
             assertEquals(1, favorites["my_book"])
@@ -238,7 +238,7 @@ class MigrationTest {
     }
 
     @Test
-    fun `migrate 7 to 8 removes bundled books and keeps user books`() {
+    fun `migrate 7 to 8 keeps books and annotations including real Gutenberg IDs`() {
         helper.createDatabase(testDatabaseName, 7).use { db ->
             listOf("gutenberg_1342", "gutenberg_11", "gutenberg_1661", "gutenberg_215", "my_book").forEach { id ->
                 db.execSQL(
@@ -257,25 +257,28 @@ class MigrationTest {
                 db.execSQL(
                     "INSERT INTO `reading_progress` (`bookId`, `scrollOffset`, `currentChapter`," +
                         " `currentPage`, `totalPagesInChapter`, `totalLength`, `percentCompleted`," +
-                        " `lastReadTimestamp`) VALUES (?, 0, 0, 0, 1, 10, 0.0, 1)",
+                        " `lastReadTimestamp`) VALUES (?, 4, 0, 0, 1, 10, 40.0, 1)",
                     arrayOf<Any?>(id)
                 )
+                db.execSQL("INSERT INTO bookmarks (bookId, scrollOffset, snippet, timestamp) VALUES (?, 3, 'excerpt', 1)", arrayOf(id))
+                db.execSQL("INSERT INTO highlights (bookId, chapterIndex, startOffset, endOffset, colorKey, createdAt) VALUES (?, 0, 0, 3, 'blue', 1)", arrayOf(id))
             }
+            db.execSQL("UPDATE books SET filePath = 'alice.epub', isFavorite = 1 WHERE id = 'gutenberg_11'")
         }
 
         val v8 = helper.runMigrationsAndValidate(
             testDatabaseName, 8, true, AppDatabase.MIGRATION_7_8
         )
 
-        v8.query("SELECT `id` FROM `books`").use { cursor ->
-            val ids = mutableListOf<String>()
-            while (cursor.moveToNext()) ids += cursor.getString(0)
-            assertEquals(listOf("my_book"), ids)
+        v8.query("SELECT filePath, isFavorite FROM books WHERE id = 'gutenberg_11'").use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            assertEquals("alice.epub", cursor.getString(0))
+            assertEquals(1, cursor.getInt(1))
         }
-        listOf("book_chapters", "reading_progress").forEach { table ->
+        listOf("books", "book_chapters", "reading_progress", "bookmarks", "highlights").forEach { table ->
             v8.query("SELECT COUNT(*) FROM `$table`").use { cursor ->
                 assertTrue(cursor.moveToFirst())
-                assertEquals(1, cursor.getInt(0))
+                assertEquals(5, cursor.getInt(0))
             }
         }
         v8.query("SELECT COUNT(*) FROM sqlite_master WHERE `name` = 'saved_words'").use { cursor ->
@@ -283,5 +286,11 @@ class MigrationTest {
             assertEquals(0, cursor.getInt(0))
         }
         v8.close()
+        val v9 = helper.runMigrationsAndValidate(testDatabaseName, 9, true, AppDatabase.MIGRATION_8_9)
+        v9.query("SELECT COUNT(*) FROM bookmarks WHERE chapterIndex IS NULL AND scrollOffset = 3").use {
+            assertTrue(it.moveToFirst())
+            assertEquals(5, it.getInt(0))
+        }
+        v9.close()
     }
 }

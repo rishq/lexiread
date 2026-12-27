@@ -28,6 +28,7 @@ object SafeDownloader {
             "Book content exceeds the ${maxBytes / (1024 * 1024)}MB limit."
         }
 
+        require(destination.createNewFile()) { "Destination already exists" }
         try {
             body.byteStream().use { input ->
                 FileOutputStream(destination).use { output ->
@@ -42,6 +43,7 @@ object SafeDownloader {
                         }
                         output.write(buffer, 0, read)
                     }
+                    require(totalBytes > 0 && (declaredLength < 0 || totalBytes == declaredLength))
                 }
             }
             return destination

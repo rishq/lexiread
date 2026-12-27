@@ -1,5 +1,8 @@
 # Title and scope
 
+Update: [Audit fixes](audit-fixes.md) refines the reader's chapter window, persisted positions,
+parser limit handling and API key editing. The historical vocabulary feature has been removed.
+
 Harden LexiRead against the defects found in the full-codebase review: make the reader's
 lazily-loaded chapter list index-correct so a book cannot go blank after rotation or a settings
 change, and close the SSRF redirect bypass by re-validating every download URL on each redirect

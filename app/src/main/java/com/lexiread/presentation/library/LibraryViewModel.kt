@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -34,17 +35,12 @@ class LibraryViewModel(
     private val _selectedTab = MutableStateFlow(LibraryTab.CURRENTLY_READING)
     private val _importMessage = MutableStateFlow<String?>(null)
 
-    private val booksFlow = combine(
-        bookRepository.getAllBooks(),
-        bookRepository.getFavoriteBooks(),
-        bookRepository.getSavedBooks(),
-        bookRepository.getFinishedBooks()
-    ) { all, favs, saved, finished ->
+    private val booksFlow = bookRepository.getAllBooks().map { all ->
         mapOf(
             LibraryTab.CURRENTLY_READING to all.filter { !it.isFinished },
-            LibraryTab.FAVORITES to favs,
-            LibraryTab.SAVED to saved,
-            LibraryTab.FINISHED to finished
+            LibraryTab.FAVORITES to all.filter { it.isFavorite },
+            LibraryTab.SAVED to all.filter { it.isSaved },
+            LibraryTab.FINISHED to all.filter { it.isFinished }
         )
     }
 
@@ -73,7 +69,6 @@ class LibraryViewModel(
             _importMessage.value = "Importing book..."
             val result = bookImporter.importBookFromUri(uri)
             result.onSuccess { book ->
-                bookRepository.addBookToLibrary(book)
                 _importMessage.value = "Successfully imported '${book.title}'"
             }.onFailure { err ->
                 _importMessage.value = UserErrorMessages.messageFor(

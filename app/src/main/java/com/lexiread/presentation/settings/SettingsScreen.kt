@@ -419,7 +419,7 @@ fun SettingsScreen(
                     com.lexiread.data.repository.AiProviders.DEEPSEEK -> state.deepSeekApiKey
                     else -> state.geminiApiKey
                 }
-                var keyValue by remember(state.aiProvider) { mutableStateOf(selectedProviderKey) }
+                var keyValue by remember(state.aiProvider, selectedProviderKey) { mutableStateOf("") }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     androidx.compose.material3.OutlinedTextField(
                         value = keyValue,
@@ -430,15 +430,21 @@ fun SettingsScreen(
                         modifier = Modifier.weight(1f)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
-                    androidx.compose.material3.Button(onClick = {
+                    fun saveKey(value: String) {
                         when (state.aiProvider) {
-                            com.lexiread.data.repository.AiProviders.CHATGPT -> viewModel.setOpenAiApiKey(keyValue)
-                            com.lexiread.data.repository.AiProviders.CLAUDE -> viewModel.setClaudeApiKey(keyValue)
-                            com.lexiread.data.repository.AiProviders.DEEPSEEK -> viewModel.setDeepSeekApiKey(keyValue)
-                            else -> viewModel.setGeminiApiKey(keyValue)
+                            com.lexiread.data.repository.AiProviders.CHATGPT -> viewModel.setOpenAiApiKey(value)
+                            com.lexiread.data.repository.AiProviders.CLAUDE -> viewModel.setClaudeApiKey(value)
+                            com.lexiread.data.repository.AiProviders.DEEPSEEK -> viewModel.setDeepSeekApiKey(value)
+                            else -> viewModel.setGeminiApiKey(value)
                         }
-                    }) {
-                        Text("Save")
+                        keyValue = ""
+                    }
+                    androidx.compose.material3.Button(
+                        enabled = keyValue.isNotBlank(),
+                        onClick = { saveKey(keyValue.trim()) }
+                    ) { Text("Save") }
+                    if (selectedProviderKey.isNotBlank()) {
+                        androidx.compose.material3.TextButton(onClick = { saveKey("") }) { Text("Delete key") }
                     }
                 }
                 if (selectedProviderKey.isNotBlank()) {

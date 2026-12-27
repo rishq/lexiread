@@ -76,8 +76,8 @@ object ChapterParser {
     }
 
     fun splitIntoChapters(rawText: String): List<BookChapter> {
-        val cleaned = cleanParagraphs(rawText.removePrefix("\uFEFF"))
-        if (cleaned.isBlank()) return listOf(BookChapter("Chapter 1", "No content available.", 0))
+        val cleaned = rawText.removePrefix("\uFEFF").replace("\r\n", "\n").replace('\r', '\n').trim()
+        if (cleaned.isBlank()) return emptyList()
 
         // Detect chapter markers like "Chapter 1", "CHAPTER I", "Глава 1", "BOOK 1",
         // "Part 2", "Prologue", "Epilogue" and their Russian equivalents.
@@ -97,7 +97,7 @@ object ChapterParser {
                 val start = if (i == 0) 0 else match.range.last + 1
                 val end = if (i < matches.size - 1) matches[i + 1].range.first else cleaned.length
                 val content = if (start < end && start < cleaned.length) {
-                    cleaned.substring(start.coerceAtMost(cleaned.length), end.coerceAtMost(cleaned.length)).trim()
+                    cleanParagraphs(cleaned.substring(start, end))
                 } else ""
 
                 if (content.isNotBlank()) {
@@ -108,7 +108,7 @@ object ChapterParser {
         }
 
         // Fallback: chunk by 15,000 characters (~3,000 words per chapter) on paragraph boundaries
-        val paragraphs = cleaned.split("\n\n").filter { it.isNotBlank() }
+        val paragraphs = cleanParagraphs(cleaned).split("\n\n").filter { it.isNotBlank() }
         val chapters = mutableListOf<BookChapter>()
         var currentChapterText = StringBuilder()
         var chapterIndex = 0

@@ -116,7 +116,7 @@ class MyLibBookSource(
         // The host is configuration, not code, so it is passed in rather than
         // added to the global allow-list. It is still checked, never trusted.
         val url = UrlValidator.requireTrustedDownloadUrl(format.url.forceHttps(), config.downloadHosts())
-        val destination = File(booksDir, "${ID_PREFIX}_${slug(entry.id).takeIf { it.isNotBlank() } ?: "book"}.${BookFormatSelector.fileExtension(format.kind)}")
+        val destination = File(booksDir, "${java.util.UUID.randomUUID()}_${ID_PREFIX}_${slug(entry.id).takeIf { it.isNotBlank() } ?: "book"}.${BookFormatSelector.fileExtension(format.kind)}")
 
         try {
             api.fetch(url).use { body ->

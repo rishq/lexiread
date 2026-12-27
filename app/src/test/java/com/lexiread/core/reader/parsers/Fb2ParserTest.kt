@@ -59,6 +59,18 @@ class Fb2ParserTest {
     }
 
     @Test
+    fun `nested sections preserve preceding text and verse in order`() {
+        val file = fb2File("verse", """
+            <FictionBook><body><section><p>Before</p><section>
+            <poem><stanza><v>First</v><v>Second</v></stanza></poem>
+            </section><p>After</p></section></body></FictionBook>
+        """.trimIndent())
+        val chapters = runBlocking { Fb2Parser().parseChapters(file) }
+        assertEquals(listOf("Before", "First", "Second", "After"),
+            chapters.flatMap { it.content.lines() }.filter { it.isNotBlank() })
+    }
+
+    @Test
     fun `parses a plain FB2 into chapters`() {
         val file = fb2File(
             "plain",

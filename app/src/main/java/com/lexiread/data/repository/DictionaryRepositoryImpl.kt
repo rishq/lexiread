@@ -27,7 +27,7 @@ class DictionaryRepositoryImpl(
         }
 
         // 1. Check Room cache first, honouring the same TTL used for cache purges.
-        val cached = cacheDao.getDictionaryCache(cleanWord)
+        val cached = com.lexiread.core.util.runSuspendCatching { cacheDao.getDictionaryCache(cleanWord) }.getOrNull()
         if (cached != null && cached.timestamp >= System.currentTimeMillis() - CACHE_TTL_MS) {
             try {
                 val parsed = adapter.fromJson(cached.jsonResult)

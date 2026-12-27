@@ -172,7 +172,7 @@ class AnnasArchiveBookSource(
         }
 
         // 3. First server that yields a valid file wins; the rest are fallbacks.
-        val destination = File(booksDir, "${ID_PREFIX}_${safeStem(md5)}.${BookFormatSelector.fileExtension(format)}")
+        val destination = File(booksDir, "${java.util.UUID.randomUUID()}_${ID_PREFIX}_${safeStem(md5)}.${BookFormatSelector.fileExtension(format)}")
         var lastError: Throwable? = null
         for (candidate in candidates) {
             val url = try {

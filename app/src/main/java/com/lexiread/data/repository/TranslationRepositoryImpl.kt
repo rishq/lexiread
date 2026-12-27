@@ -45,7 +45,7 @@ class TranslationRepositoryImpl(
         val cacheKey = sha256("${cleanText.lowercase()}|$targetLang")
 
         // 1. Check Room cache
-        val cached = cacheDao.getTranslationCache(cacheKey)
+        val cached = com.lexiread.core.util.runSuspendCatching { cacheDao.getTranslationCache(cacheKey) }.getOrNull()
         if (cached != null && cached.timestamp >= System.currentTimeMillis() - CACHE_TTL_MS) {
             return Result.success(
                 TranslationResult(
@@ -66,21 +66,7 @@ class TranslationRepositoryImpl(
         }
         if (!aiTranslated.isNullOrBlank()) {
             val translated = aiTranslated.trim()
-            // A cache-write failure must not escape translateText (which would
-            // leave the caller's loading state stuck) nor discard a valid result.
-            return try {
-                Result.success(cacheAndReturn(cacheKey, cleanText, translated, targetLang))
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Result.success(
-                    TranslationResult(
-                        sourceText = cleanText,
-                        translatedText = translated,
-                        targetLang = targetLang
-                    )
-                )
-            }
+            return Result.success(cacheAndReturn(cacheKey, cleanText, translated, targetLang))
         }
 
         // 3. Fallback: MyMemory API
@@ -107,15 +93,17 @@ class TranslationRepositoryImpl(
         translated: String,
         targetLang: String
     ): TranslationResult {
-        cacheDao.insertTranslationCache(
-            TranslationCacheEntity(
-                cacheKey = cacheKey,
-                sourceText = source,
-                translatedText = translated,
-                targetLang = targetLang,
-                timestamp = System.currentTimeMillis()
+        com.lexiread.core.util.runSuspendCatching {
+            cacheDao.insertTranslationCache(
+                TranslationCacheEntity(
+                    cacheKey = cacheKey,
+                    sourceText = source,
+                    translatedText = translated,
+                    targetLang = targetLang,
+                    timestamp = System.currentTimeMillis()
+                )
             )
-        )
+        }
         return TranslationResult(
             sourceText = source,
             translatedText = translated,

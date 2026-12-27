@@ -65,7 +65,7 @@ class AiRepositoryImpl(
 
         // 1. Check Room cache
         val thirtyDaysAgo = System.currentTimeMillis() - AI_CACHE_TTL_MS
-        val cached = cacheDao.getAiExplanationCache(cacheKey)
+        val cached = com.lexiread.core.util.runSuspendCatching { cacheDao.getAiExplanationCache(cacheKey) }.getOrNull()
         if (cached != null && cached.timestamp >= thirtyDaysAgo) {
             val examplesList = try {
                 val array = org.json.JSONArray(cached.examplesJson)
@@ -131,10 +131,10 @@ class AiRepositoryImpl(
                     }
 
                     val jsonObj = JSONObject(jsonText)
-                    val simpleEng = jsonObj.optString("simpleEnglish", "Explanation of $cleanText")
-                    val ruTrans = jsonObj.optString("russianTranslation", "Перевод в контексте")
-                    val why = jsonObj.optString("whyUsed", "Conveys specific literary nuance in this sentence.")
-                    val grammar = jsonObj.optString("grammarExplanation", "Used as a core syntactic element.")
+                    val simpleEng = (jsonObj.opt("simpleEnglish") as? String)?.takeIf { it.isNotBlank() } ?: error("Missing simpleEnglish")
+                    val ruTrans = (jsonObj.opt("russianTranslation") as? String)?.takeIf { it.isNotBlank() } ?: error("Missing russianTranslation")
+                    val why = (jsonObj.opt("whyUsed") as? String)?.takeIf { it.isNotBlank() } ?: error("Missing whyUsed")
+                    val grammar = (jsonObj.opt("grammarExplanation") as? String)?.takeIf { it.isNotBlank() } ?: error("Missing grammarExplanation")
                     val examplesArray = jsonObj.optJSONArray("exampleSentences")
                     val examples = mutableListOf<String>()
                     if (examplesArray != null) {

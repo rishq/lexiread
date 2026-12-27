@@ -95,6 +95,15 @@ class GutendexBookSourceDownloadTest {
     }
 
     @Test
+    fun `a new transfer cannot overwrite a previous download`() {
+        val destination = tmp.newFile("alice.txt").apply { writeText("original") }
+        assertThrows(IllegalArgumentException::class.java) {
+            SafeDownloader.downloadToFile(body("replacement"), destination, 1024)
+        }
+        assertEquals("original", destination.readText())
+    }
+
+    @Test
     fun `aborts and deletes the partial file when the response exceeds the cap`() {
         val destination = File(tmp.newFolder("books"), "huge.txt")
 

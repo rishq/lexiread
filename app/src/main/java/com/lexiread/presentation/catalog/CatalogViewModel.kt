@@ -18,6 +18,8 @@ import com.lexiread.domain.usecase.OpenBookForReadingUseCase
 import com.lexiread.domain.usecase.SearchBooksUseCase
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -75,7 +77,7 @@ class CatalogViewModel(
     }
 
     fun onQueryChange(value: String) {
-        _uiState.update { it.copy(query = value, activeCategory = null) }
+        _uiState.update { it.copy(query = value, activeCategory = null, books = emptyList(), hasMore = false, errorMessage = null) }
         searchJob?.cancel()
         // An in-flight category/popular load must not overwrite the search results.
         loadJob?.cancel()
@@ -135,6 +137,7 @@ class CatalogViewModel(
     }
 
     fun retry() {
+        searchJob?.cancel()
         loadJob?.cancel()
         val state = _uiState.value
         val category = state.activeCategory
@@ -159,6 +162,7 @@ class CatalogViewModel(
     private suspend fun execute(page: Int, append: Boolean, request: suspend (CatalogUiState) -> CatalogPage) {
         _uiState.update {
             it.copy(
+                books = if (append) it.books else emptyList(),
                 isLoading = !append,
                 isLoadingMore = append,
                 errorMessage = null,
@@ -171,16 +175,20 @@ class CatalogViewModel(
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (error: Throwable) {
+            currentCoroutineContext().ensureActive()
             _uiState.update {
                 it.copy(
                     isLoading = false,
                     isLoadingMore = false,
+                    hasMore = false,
+                    partialFailureMessage = if (append) "Could not load more books." else null,
                     errorMessage = UserErrorMessages.messageFor(error, "Could not reach any book catalogue.")
                 )
             }
             return
         }
 
+        currentCoroutineContext().ensureActive()
         _uiState.update { state ->
             val merged = if (append) (state.books + result.books).distinctBy { it.id } else result.books
             state.copy(
@@ -270,23 +278,18 @@ class CatalogViewModel(
     /** Saves metadata only, without waiting for a download. */
     fun addToLibrary(book: CatalogBook) {
         viewModelScope.launch {
-            runCatching { bookRepository.addBookToLibrary(book.toDomainBook()) }
+            runCatching {
+                val metadata = book.toDomainBook()
+                val gutenbergId = book.identifiers.gutenbergId
+                val edition = if (!book.canRead && gutenbergId != null) {
+                    metadata.copy(id = "gutenberg_$gutenbergId")
+                } else metadata
+                bookRepository.addBookToLibrary(edition)
+            }
                 .onSuccess { _effects.tryEmit(CatalogEffect.ShowMessage("Saved to your library.")) }
                 .onFailure { error ->
                     if (error is CancellationException) throw error
                     _effects.tryEmit(CatalogEffect.ShowMessage("Could not save '${book.title}'."))
-                }
-        }
-    }
-
-    /** Opens details for a book already in the library. */
-    fun openDetails(book: CatalogBook) {
-        viewModelScope.launch {
-            runCatching { bookRepository.addBookToLibrary(book.toDomainBook()) }
-                .onSuccess { _effects.tryEmit(CatalogEffect.OpenDetails(book.id)) }
-                .onFailure { error ->
-                    if (error is CancellationException) throw error
-                    _effects.tryEmit(CatalogEffect.OpenDetails(book.id))
                 }
         }
     }

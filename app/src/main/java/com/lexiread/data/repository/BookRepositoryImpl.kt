@@ -19,6 +19,7 @@ import com.lexiread.domain.model.ReadingProgress
 import com.lexiread.domain.repository.BookRepository
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.first
 
 class BookRepositoryImpl(
     private val database: com.lexiread.data.local.AppDatabase,
@@ -27,7 +28,8 @@ class BookRepositoryImpl(
     private val readingProgressDao: ReadingProgressDao,
     private val bookmarkDao: BookmarkDao,
     private val highlightDao: HighlightDao,
-    private val sources: List<BookSource>
+    private val sources: List<BookSource>,
+    private val validateDownload: suspend (Book) -> Unit = {}
 ) : BookRepository {
 
     override fun getAllBooks(): Flow<List<Book>> {
@@ -50,6 +52,13 @@ class BookRepositoryImpl(
         return bookDao.getBookMetaById(id)?.toDomain()
     }
 
+    override suspend fun canOpen(book: Book): Boolean =
+        chapterDao.getChapterCount(book.id) > 0 ||
+            sources.any { it.owns(book) && it.canDownload(book) } ||
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                book.filePath?.let { java.io.File(it).isFile } == true
+            }
+
     override suspend fun fetchAndSaveFullBook(book: Book, forceRefresh: Boolean): Result<Book> {
         return runSuspendCatching {
             val existing = bookDao.getBookMetaById(book.id)
@@ -67,14 +76,49 @@ class BookRepositoryImpl(
                 throw IllegalStateException("Source returned no readable content for '${book.title}'.")
             }
 
-            updatedBook.let { bookDao.insertBook(it.toEntity()) }
-            updatedBook
+            addBookToLibrary(updatedBook)
+            getBookById(book.id) ?: updatedBook
         }
     }
 
     override suspend fun addBookToLibrary(book: Book) {
-        val entity = book.copy(isSaved = true).toEntity()
-        bookDao.insertBook(entity)
+        val candidate = book.filePath?.takeUnless { book.isImported || it.isBlank() }
+        val isDownload = candidate != null && candidate != getBookById(book.id)?.filePath
+        try {
+            if (isDownload) validateDownload(book)
+            val replaced = database.withTransaction {
+                val old = getBookById(book.id)
+                val merged = when {
+                    old == null -> book
+                    !isDownload || old.isImported -> old
+                    else -> old.copy(filePath = candidate, format = book.format)
+                }
+                if (old != null && old.filePath != merged.filePath) {
+                    chapterDao.deleteChaptersForBook(book.id)
+                }
+                bookDao.insertBook(merged.copy(isSaved = true).toEntity())
+                old?.filePath?.takeIf { it != merged.filePath }
+            }
+            if (replaced != null) discardDownload(replaced)
+        } catch (error: Exception) {
+            if (isDownload && candidate != null) {
+                // A cancellation can arrive just after commit. Check ownership before cleanup.
+                kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                    runCatching {
+                        if (getBookById(book.id)?.filePath != candidate) discardDownload(candidate)
+                    }
+                }
+            }
+            throw error
+        }
+    }
+
+    private suspend fun discardDownload(path: String) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        val file = java.io.File(path)
+        val privateDownload = file.parentFile?.name == "downloaded_books" ||
+            (file.parentFile?.name == "imported_books" && file.name.contains("_se_"))
+        if (privateDownload) runCatching { file.delete() }
+        Unit
     }
 
     override suspend fun deleteBook(id: String) {
@@ -122,7 +166,13 @@ class BookRepositoryImpl(
     }
 
     override suspend fun saveReadingProgress(progress: ReadingProgress) {
-        readingProgressDao.saveProgress(progress.toEntity())
+        database.withTransaction {
+            if (getBookById(progress.bookId) == null) return@withTransaction
+            val previous = readingProgressDao.getProgressByBookId(progress.bookId).first()
+            if (previous == null || previous.lastReadTimestamp <= progress.lastReadTimestamp) {
+                readingProgressDao.saveProgress(progress.toEntity())
+            }
+        }
     }
 
     override fun getReadingProgress(bookId: String): Flow<ReadingProgress?> {
@@ -150,7 +200,13 @@ class BookRepositoryImpl(
     }
 
     override suspend fun addHighlight(highlight: Highlight) {
-        highlightDao.insertHighlight(highlight.toEntity())
+        if (highlight.id == 0L) {
+            highlightDao.insertHighlight(highlight.toEntity())
+        } else {
+            check(highlightDao.recolor(highlight.id, highlight.bookId, highlight.colorKey) == 1) {
+                "Highlight no longer exists."
+            }
+        }
     }
 
     override suspend fun deleteHighlight(id: Long) {
@@ -242,7 +298,8 @@ fun BookmarkEntity.toDomain() = Bookmark(
     scrollOffset = scrollOffset,
     snippet = snippet,
     note = note,
-    timestamp = timestamp
+    timestamp = timestamp,
+    chapterIndex = chapterIndex
 )
 
 fun Bookmark.toEntity() = BookmarkEntity(
@@ -251,7 +308,8 @@ fun Bookmark.toEntity() = BookmarkEntity(
     scrollOffset = scrollOffset,
     snippet = snippet,
     note = note,
-    timestamp = timestamp
+    timestamp = timestamp,
+    chapterIndex = chapterIndex
 )
 
 fun HighlightEntity.toDomain() = Highlight(

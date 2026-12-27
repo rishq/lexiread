@@ -34,25 +34,9 @@ class PdfParser : BookParser {
 
     override suspend fun parseChapters(file: File): List<BookChapter> = withContext(Dispatchers.IO) {
         val chapters = mutableListOf<BookChapter>()
-        var pageCount = 0
-
+        check(file.length() <= MAX_PDF_BYTES) { "PDF exceeds 25 MiB." }
         try {
-            // Guard against OOM: refuse files larger than the cap.
-            if (file.length() > MAX_PDF_BYTES) {
-                Log.w(TAG, "PDF file too large: ${file.length()} bytes (max $MAX_PDF_BYTES)")
-                chapters.add(
-                    BookChapter(
-                        title = file.nameWithoutExtension.replace("_", " "),
-                        content = "This PDF is too large to read (${file.length() / (1024 * 1024)} MB). " +
-                            "Maximum supported size is ${MAX_PDF_BYTES / (1024 * 1024)} MB.",
-                        index = 0
-                    )
-                )
-                return@withContext chapters
-            }
-
             val fileBytes = file.readBytes()
-            pageCount = extractPageCountFromBytes(fileBytes)
             val extractedText = extractTextFromPdfBytes(fileBytes)
 
             if (extractedText.isNotBlank()) {
@@ -68,21 +52,6 @@ class PdfParser : BookParser {
             Log.e(TAG, "Error extracting text from PDF", e)
         }
 
-        if (chapters.isEmpty()) {
-            val fallbackTitle = file.nameWithoutExtension.replace("_", " ").replace("-", " ")
-            val fallbackContent = if (pageCount > 0) {
-                "PDF document imported ($pageCount pages). The text content could not be decoded from standard text streams."
-            } else {
-                "PDF document imported from ${file.name}."
-            }
-            chapters.add(
-                BookChapter(
-                    title = fallbackTitle,
-                    content = fallbackContent,
-                    index = 0
-                )
-            )
-        }
 
         chapters
     }

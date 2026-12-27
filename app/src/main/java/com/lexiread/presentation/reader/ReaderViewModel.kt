@@ -37,7 +37,9 @@ import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineStart
 
 data class SelectedWordState(
     val word: String,
@@ -90,6 +92,7 @@ data class ReaderUiState(
     val showControlsOverlay: Boolean = false,
     val showSettingsDialog: Boolean = false,
     val showBookmarksDialog: Boolean = false,
+    val highlightSaveFailed: Boolean = false,
     val showTocDialog: Boolean = false,
     val showAiExplanationDialog: Boolean = false,
     // P1-6: first-tap consent for cloud lookups (text leaves the device).
@@ -207,10 +210,12 @@ class ReaderViewModel(
         }
     }
 
-    /** Persist the newest staged progress synchronously (lifecycle teardown). */
+    /** Persist the newest staged progress independently of the cancelled viewModelScope. */
     internal fun flushProgressOnCleared() {
         pendingProgress.value?.let { progress ->
-            runBlocking { runCatching { bookRepository.saveReadingProgress(progress) } }
+            CoroutineScope(Dispatchers.IO).launch(start = CoroutineStart.UNDISPATCHED) {
+                runCatching { bookRepository.saveReadingProgress(progress) }
+            }
         }
     }
 
@@ -288,6 +293,7 @@ class ReaderViewModel(
 
                 if (!progressRestored && progress != null) {
                     progressRestored = true
+                    pendingOffset = progress.scrollOffset.takeIf { it > 0 }
                     _uiState.update {
                         it.copy(
                             currentChapterIndex = targetChapter,
@@ -418,6 +424,11 @@ class ReaderViewModel(
             while (updated.size <= chapter.index) {
                 updated.add(BookChapter(title = "", content = "", index = updated.size))
             }
+            updated.indices.forEach { index ->
+                if (kotlin.math.abs(index - state.currentChapterIndex) > 1 && updated[index].content.isNotEmpty()) {
+                    updated[index] = updated[index].copy(content = "")
+                }
+            }
             updated[chapter.index] = chapter
             state.copy(chapters = updated)
         }
@@ -441,6 +452,7 @@ class ReaderViewModel(
         ((state.totalChapterCount.takeIf { it > 0 } ?: state.chapters.size) - 1).coerceAtLeast(0)
 
     // Keep explicit navigation across cancellation by a resize or font change.
+    private var pendingOffset: Int? = null
     private var pendingPageIndex: Int? = null
 
     fun repaginateCurrentChapter() {
@@ -480,7 +492,7 @@ class ReaderViewModel(
                 }
 
                 currentCoroutineContext().ensureActive()
-                val anchor = currentState.pagesForCurrentChapter
+                val anchor = pendingOffset ?: currentState.pagesForCurrentChapter
                     .getOrNull(currentState.currentPageIndex)
                     ?.takeIf { it.chapterIndex == chapterIdx }
                     ?.startOffsetInChapter
@@ -488,6 +500,7 @@ class ReaderViewModel(
                     pages.indexOfLast { it.startOffsetInChapter <= offset }
                 } ?: currentState.currentPageIndex
                 pendingPageIndex = null
+                pendingOffset = null
                 _uiState.update {
                     it.copy(
                         pagesForCurrentChapter = pages,
@@ -604,11 +617,22 @@ class ReaderViewModel(
         _uiState.update { it.copy(challengeUrl = null) }
     }
 
-    fun goToChapter(chapterIndex: Int, targetPageIndex: Int = 0) {
+    fun openBookmark(mark: Bookmark) {
+        val chapter = mark.chapterIndex
+        if (chapter != null) {
+            goToChapter(chapter, offset = mark.scrollOffset)
+        } else {
+            val legacy = mark.snippet.substringAfter("Chapter ", "").substringBefore(",").toIntOrNull()
+            goToChapter(legacy?.minus(1) ?: _uiState.value.currentChapterIndex, mark.scrollOffset)
+        }
+    }
+
+    fun goToChapter(chapterIndex: Int, targetPageIndex: Int = 0, offset: Int? = null) {
         if (_uiState.value.chapters.isEmpty()) return
         val validChapterIdx = chapterIndex.coerceIn(0, lastChapterIndex())
         prefetchJob?.cancel()
-        pendingPageIndex = targetPageIndex
+        pendingOffset = offset
+        pendingPageIndex = targetPageIndex.takeIf { offset == null }
         _uiState.update {
             it.copy(
                 currentChapterIndex = validChapterIdx,
@@ -638,6 +662,7 @@ class ReaderViewModel(
         pendingProgress.value = ReadingProgress(
             bookId = currentBook.id,
             currentChapter = state.currentChapterIndex,
+            scrollOffset = state.pagesForCurrentChapter.getOrNull(state.currentPageIndex)?.startOffsetInChapter ?: 0,
             currentPage = state.currentPageIndex,
             totalPagesInChapter = state.pagesForCurrentChapter.size,
             percentCompleted = percent,
@@ -668,7 +693,10 @@ class ReaderViewModel(
         }
     }
 
+    private var explanationJob: kotlinx.coroutines.Job? = null
+
     fun onWordSelected(word: String, contextSentence: String) {
+        explanationJob?.cancel()
         val cleanWord = word.trim().lowercase().removeSurrounding("\"", "\"").removeSurrounding("'", "'")
             .filter { it.isLetter() || it == '-' }
 
@@ -775,10 +803,12 @@ class ReaderViewModel(
             showAiExplanationDialog = true
         )
 
-        viewModelScope.launch {
+        explanationJob?.cancel()
+        explanationJob = viewModelScope.launch {
             val aiResult = aiRepository.explainWordOrSentence(selected.word, selected.contextSentence)
+            currentCoroutineContext().ensureActive()
             val current = _uiState.value.selectedWordState
-            if (current?.word == selected.word) {
+            if (current?.word == selected.word && current.contextSentence == selected.contextSentence) {
                 _uiState.value = _uiState.value.copy(
                     selectedWordState = current.copy(
                         aiExplanation = aiResult.getOrNull(),
@@ -799,11 +829,14 @@ class ReaderViewModel(
 
     fun addBookmarkSnippet(snippet: String) {
         val currentBook = _uiState.value.book ?: return
+        val state = _uiState.value
+        val page = state.pagesForCurrentChapter.getOrNull(state.currentPageIndex) ?: return
         viewModelScope.launch {
             bookRepository.addBookmark(
                 Bookmark(
                     bookId = currentBook.id,
-                    scrollOffset = _uiState.value.currentPageIndex,
+                    chapterIndex = page.chapterIndex,
+                    scrollOffset = page.startOffsetInChapter,
                     snippet = snippet.take(100)
                 )
             )
@@ -842,18 +875,28 @@ class ReaderViewModel(
     fun applyHighlight(colorKey: String) {
         val bar = _uiState.value.highlightBar ?: return
         viewModelScope.launch {
-            bar.existingHighlightId?.let { bookRepository.deleteHighlight(it) }
-            bookRepository.addHighlight(
-                Highlight(
-                    bookId = bookId,
-                    chapterIndex = bar.chapterIndex,
-                    startOffset = bar.startOffset,
-                    endOffset = bar.endOffset,
-                    colorKey = colorKey
+            try {
+                bookRepository.addHighlight(
+                    Highlight(
+                        id = bar.existingHighlightId ?: 0L,
+                        bookId = bookId,
+                        chapterIndex = bar.chapterIndex,
+                        startOffset = bar.startOffset,
+                        endOffset = bar.endOffset,
+                        colorKey = colorKey
+                    )
                 )
-            )
-            _uiState.update { it.copy(highlightBar = null) }
+                _uiState.update { it.copy(highlightBar = null) }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _uiState.update { it.copy(highlightSaveFailed = true) }
+            }
         }
+    }
+
+    fun dismissHighlightError() {
+        _uiState.update { it.copy(highlightSaveFailed = false) }
     }
 
     fun deleteHighlightSelection() {
@@ -869,6 +912,7 @@ class ReaderViewModel(
     }
 
     fun dismissWordSelection() {
+        explanationJob?.cancel()
         _uiState.value = _uiState.value.copy(selectedWordState = null)
     }
 

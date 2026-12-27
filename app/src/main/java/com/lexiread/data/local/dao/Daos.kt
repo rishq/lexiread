@@ -74,9 +74,6 @@ interface BookDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertBook(book: BookEntity)
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun insertBooks(books: List<BookEntity>)
-
     @Query("UPDATE books SET isFavorite = :isFavorite WHERE id = :id")
     suspend fun setFavorite(id: String, isFavorite: Boolean)
 
@@ -158,6 +155,9 @@ interface HighlightDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertHighlight(highlight: HighlightEntity)
+
+    @Query("UPDATE highlights SET colorKey = :color WHERE id = :id AND bookId = :bookId")
+    suspend fun recolor(id: Long, bookId: String, color: String): Int
 
     @Query("DELETE FROM highlights WHERE id = :id")
     suspend fun deleteHighlight(id: Long)

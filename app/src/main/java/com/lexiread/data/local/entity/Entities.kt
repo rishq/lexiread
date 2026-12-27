@@ -81,7 +81,8 @@ data class BookmarkEntity(
     val scrollOffset: Int,
     val snippet: String,
     val note: String?,
-    val timestamp: Long
+    val timestamp: Long,
+    val chapterIndex: Int? = null
 )
 
 /**

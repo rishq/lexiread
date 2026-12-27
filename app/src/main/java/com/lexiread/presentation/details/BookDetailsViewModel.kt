@@ -17,6 +17,7 @@ import kotlinx.coroutines.sync.withLock
 
 data class BookDetailsUiState(
     val book: Book? = null,
+    val canOpen: Boolean = false,
     val isLoading: Boolean = false,
     val errorMessage: String? = null
 )
@@ -42,7 +43,7 @@ class BookDetailsViewModel(
             try {
                 val book = bookRepository.getBookById(bookId)
                 if (book != null) {
-                    _uiState.value = BookDetailsUiState(book = book, isLoading = false)
+                    _uiState.value = BookDetailsUiState(book = book, isLoading = false, canOpen = bookRepository.canOpen(book))
                 } else {
                     _uiState.value = BookDetailsUiState(
                         isLoading = false,
@@ -82,7 +83,7 @@ class BookDetailsViewModel(
     fun addToLibrary() {
         val current = _uiState.value.book ?: return
         viewModelScope.launch {
-            runCatching { bookRepository.addBookToLibrary(current) }
+            runCatching { bookRepository.addBookToLibrary(current.copy(filePath = null)) }
                 .onSuccess {
                     _uiState.value = _uiState.value.copy(book = current.copy(isSaved = true))
                 }

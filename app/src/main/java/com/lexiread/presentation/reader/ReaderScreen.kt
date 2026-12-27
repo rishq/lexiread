@@ -26,6 +26,8 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
@@ -95,6 +97,16 @@ fun ReaderScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val settings = uiState.readerSettings
     val clipboard = LocalClipboardManager.current
+
+    if (uiState.highlightSaveFailed) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = viewModel::dismissHighlightError,
+            title = { Text("Could not save highlight") },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = viewModel::dismissHighlightError) { Text("OK") }
+            }
+        )
+    }
 
     // Reader colors based on active theme
     val (backgroundColor, textColor) = when (settings.theme) {
@@ -180,6 +192,7 @@ fun ReaderScreen(
                         modifier = Modifier
                             .weight(0.3f)
                             .fillMaxHeight()
+                            .semantics { contentDescription = "Previous page" }
                             .clickable(
                                 interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
                                 indication = null
@@ -189,6 +202,7 @@ fun ReaderScreen(
                         modifier = Modifier
                             .weight(0.4f)
                             .fillMaxHeight()
+                            .semantics { contentDescription = "Show or hide controls" }
                             .clickable(
                                 interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
                                 indication = null
@@ -198,6 +212,7 @@ fun ReaderScreen(
                         modifier = Modifier
                             .weight(0.3f)
                             .fillMaxHeight()
+                            .semantics { contentDescription = "Next page" }
                             .clickable(
                                 interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
                                 indication = null
@@ -216,7 +231,7 @@ fun ReaderScreen(
                     Text(
                         text = currentPage?.chapterTitle ?: "Chapter ${uiState.currentChapterIndex + 1}",
                         style = MaterialTheme.typography.labelMedium,
-                        color = textColor.copy(alpha = 0.6f),
+                        color = textColor.copy(alpha = 0.85f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(top = 28.dp, bottom = 8.dp)
@@ -397,7 +412,7 @@ fun ReaderScreen(
                     Text(
                         text = "$currentPageNum / $totalPages",
                         style = MaterialTheme.typography.labelSmall,
-                        color = textColor.copy(alpha = 0.5f),
+                        color = textColor.copy(alpha = 0.85f),
                         textAlign = TextAlign.Center,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -569,7 +584,7 @@ fun ReaderScreen(
             if (uiState.showBookmarksDialog) {
                 BookmarksSheet(
                     bookmarks = uiState.bookmarks,
-                    onBookmarkSelected = { offset -> viewModel.goToPage(offset) },
+                    onBookmarkSelected = viewModel::openBookmark,
                     onDeleteBookmark = { id -> viewModel.deleteBookmark(id) },
                     onAddBookmark = { viewModel.addBookmarkSnippet("Chapter ${uiState.currentChapterIndex + 1}, Page ${uiState.currentPageIndex + 1}") },
                     onDismiss = { viewModel.toggleBookmarksDialog(false) }
@@ -710,7 +725,8 @@ private fun HighlightBar(
                         .size(28.dp)
                         .clip(androidx.compose.foundation.shape.CircleShape)
                         .background(HighlightColors.color(key))
-                        .clickable { onColorClick(key) }
+                        .semantics { contentDescription = "Highlight $key" }
+                        .clickable(role = androidx.compose.ui.semantics.Role.Button) { onColorClick(key) }
                 )
             }
             IconButton(onClick = onCopyClick, modifier = Modifier.size(32.dp)) {
@@ -975,7 +991,7 @@ private fun ReaderSettingsSheet(
 @Composable
 private fun BookmarksSheet(
     bookmarks: List<com.lexiread.domain.model.Bookmark>,
-    onBookmarkSelected: (Int) -> Unit,
+    onBookmarkSelected: (com.lexiread.domain.model.Bookmark) -> Unit,
     onDeleteBookmark: (Int) -> Unit,
     onAddBookmark: () -> Unit,
     onDismiss: () -> Unit
@@ -1027,7 +1043,7 @@ private fun BookmarksSheet(
                         contentType = { _, _ -> "bookmark" }
                     ) { _, bookmark ->
                         Card(
-                            onClick = { onBookmarkSelected(bookmark.scrollOffset) },
+                            onClick = { onBookmarkSelected(bookmark) },
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
                             modifier = Modifier.fillMaxWidth()
                         ) {

@@ -86,6 +86,7 @@ class Fb2Parser : BookParser {
     }
 
     override suspend fun parseChapters(file: File): List<BookChapter> = withContext(Dispatchers.IO) {
+        check(file.length() <= MAX_FILE_SIZE_BYTES) { "FB2 exceeds 40 MiB." }
         val chapters = mutableListOf<BookChapter>()
 
         try {
@@ -114,6 +115,13 @@ class Fb2Parser : BookParser {
                             "body" -> inBody = true
                             "section" -> {
                                 if (inBody) {
+                                    if (currentSectionParagraphs.isNotEmpty()) {
+                                        chapters.add(BookChapter(
+                                            currentSectionTitle ?: "Section ${chapters.size + 1}",
+                                            currentSectionParagraphs.joinToString("\n\n"),
+                                            chapters.size
+                                        ))
+                                    }
                                     inSection = true
                                     currentSectionTitle = null
                                     currentSectionParagraphs.clear()
@@ -125,7 +133,7 @@ class Fb2Parser : BookParser {
                                     currentTitleBuffer.clear()
                                 }
                             }
-                            "p" -> {
+                            "p", "v" -> {
                                 inParagraph = true
                                 currentParagraphBuffer.clear()
                             }
@@ -148,7 +156,7 @@ class Fb2Parser : BookParser {
                                     currentSectionTitle = titleStr
                                 }
                             }
-                            "p" -> {
+                            "p", "v" -> {
                                 inParagraph = false
                                 val pStr = currentParagraphBuffer.toString().trim()
                                 if (pStr.isNotBlank()) {

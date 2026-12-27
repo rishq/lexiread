@@ -45,8 +45,14 @@ class ChapterParserTest {
     }
 
     @Test
+    fun `single newline after a marker keeps the following text`() {
+        val chapters = ChapterParser.splitIntoChapters("Chapter 1\n\nA.\n\nChapter 2\nB.")
+        assertEquals("B.", chapters.last().content)
+    }
+
+    @Test
     fun `splitIntoChapters handles blank input`() {
         val chapters: List<BookChapter> = ChapterParser.splitIntoChapters("   ")
-        assertEquals(1, chapters.size)
+        assertEquals(0, chapters.size)
     }
 }
